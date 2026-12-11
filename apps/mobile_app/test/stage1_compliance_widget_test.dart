@@ -14,6 +14,7 @@ import 'package:mobile_app/screens/preferences_screen.dart';
 import 'package:mobile_app/screens/story_detail_screen.dart';
 import 'package:mobile_app/widgets/news_card.dart';
 import 'package:mobile_app/core/constants/supported_languages.dart';
+import 'package:mobile_app/core/utils/text_sanitizer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _CompliantFakeNewsService extends NewsService {
@@ -199,7 +200,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('Official Source Notice'), findsOneWidget);
+    expect(find.textContaining('Official Source: Reserve Bank of India (RBI)'), findsOneWidget);
     expect(find.text('Illustrative image'), findsOneWidget);
     expect(find.text('Photo by Rohan Das'), findsOneWidget);
     expect(find.text('on Unsplash'), findsOneWidget);
@@ -209,6 +210,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(await BookmarksStore.isBookmarked('official-card-1'), isTrue);
 
+    await tester.ensureVisible(find.byTooltip('Report Issue'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Report Issue'));
     await tester.pumpAndSettle();
     expect(find.text('Report Story Issue'), findsOneWidget);
@@ -300,6 +303,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byTooltip('Search news'), findsOneWidget);
     expect(find.byTooltip('Bookmarks'), findsOneWidget);
+    expect(find.byTooltip('Filters & Preferences'), findsOneWidget);
+  });
+
+  test('TextSanitizer.parseEditorialSummary extracts natural prose and key details without Q&A prefixes', () {
+    const raw = 'What happened? NOAA hosted a ProTechnology Innovation Showcase.\n\n'
+        'Who was involved? Over 200 attendees and six vendors.\n\n'
+        'When and where? Nov 18, 2026 in Washington.\n\n'
+        'Why did it happen? To demonstrate scientific data tools.\n\n'
+        'What is still unknown? Unknown';
+    final parsed = TextSanitizer.parseEditorialSummary('NOAA showcases ProTechnology innovation', raw);
+    expect(parsed.narrative.contains('What happened?'), isFalse);
+    expect(parsed.narrative.contains('Why did it happen?'), isFalse);
+    expect(parsed.narrative, contains('NOAA hosted a ProTechnology Innovation Showcase.'));
+    expect(parsed.keyDetails.any((d) => d.label == 'When & Where' && d.value == 'Nov 18, 2026 in Washington.'), isTrue);
+    expect(parsed.keyDetails.any((d) => d.label == 'Involved'), isTrue);
+    expect(parsed.keyDetails.any((d) => d.label == 'Open Questions'), isFalse);
   });
 
   testWidgets('CardOut.applyTranslationPayload applies Urdu RTL translation safely', (tester) async {

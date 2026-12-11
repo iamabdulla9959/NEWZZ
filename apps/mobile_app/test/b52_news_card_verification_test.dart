@@ -119,7 +119,7 @@ void main() {
         ),
       );
 
-      expect(find.text('Single Source'), findsOneWidget);
+      expect(find.text('Developing · Single Source'), findsOneWidget);
       expect(find.text('Verified'), findsNothing);
     });
 
@@ -163,7 +163,7 @@ void main() {
         ),
       );
 
-      expect(find.text('Official Source'), findsOneWidget);
+      expect(find.textContaining('Official Source'), findsOneWidget);
     });
 
     testWidgets('NewsCard displays Corroborated badge for multi-source card', (WidgetTester tester) async {
@@ -200,7 +200,7 @@ void main() {
         ),
       );
 
-      expect(find.text('Corroborated'), findsOneWidget);
+      expect(find.text('Corroborated by 2+ Sources'), findsOneWidget);
     });
   });
 }

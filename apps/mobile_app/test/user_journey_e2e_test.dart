@@ -126,19 +126,19 @@ void main() {
       // Default should be Light mode (White background, black text)
       expect(appThemeNotifier.value, equals(ThemeMode.light));
 
-      // Tap Theme toggle button in AppBar
-      final themeToggle = find.byTooltip('Switch to Dark Mode');
-      expect(themeToggle, findsOneWidget);
-      await tester.tap(themeToggle);
+      // Tap More options menu -> Switch to Dark Mode
+      await tester.tap(find.byTooltip('More options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Switch to Dark Mode'));
       await tester.pumpAndSettle();
 
       // Mode switched to Dark
       expect(appThemeNotifier.value, equals(ThemeMode.dark));
 
-      // Tap again to switch back to Light mode
-      final lightToggle = find.byTooltip('Switch to Light Mode');
-      expect(lightToggle, findsOneWidget);
-      await tester.tap(lightToggle);
+      // Tap More options menu -> Switch to Light Mode
+      await tester.tap(find.byTooltip('More options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Switch to Light Mode'));
       await tester.pumpAndSettle();
 
       expect(appThemeNotifier.value, equals(ThemeMode.light));

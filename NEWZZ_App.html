@@ -17,28 +17,28 @@
 :root {
   font-family: 'DM Sans', 'Manrope', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   color: #FBFAF8;
-  background: #101114;
+  background: #0E1015;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  --red: #FF4659;
-  --red-strong: #E63448;
-  --red-soft: rgba(255, 70, 89, 0.1);
-  --red-border: rgba(255, 70, 89, 0.45);
-  --ink: #101114;
-  --surface: #1A1C21;
-  --surface-2: #22252C;
-  --light-bg: #FBFAF8;
+  --red: #D9232D;
+  --red-strong: #B91C26;
+  --red-soft: rgba(217, 35, 45, 0.10);
+  --red-border: rgba(217, 35, 45, 0.35);
+  --ink: #0E1015;
+  --surface: #161922;
+  --surface-2: #1E222D;
+  --light-bg: #F7F8FA;
   --light-surface: #FFFFFF;
-  --light-text: #141519;
-  --muted: #A2A4AD;
-  --line: rgba(255, 255, 255, 0.09);
-  --green: #22C55E;
+  --light-text: #111827;
+  --muted: #6B7280;
+  --line: #E5E7EB;
+  --green: #15803D;
 }
 
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; min-height: 100%; width: 100%; }
-body { min-width: 320px; background: var(--ink); overflow-x: hidden; }
+body { min-width: 320px; background: var(--light-bg); overflow-x: hidden; }
 button, input { font: inherit; }
 button { cursor: pointer; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
@@ -48,10 +48,21 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   min-height: 100vh;
   display: flex;
   justify-content: center;
-  background: radial-gradient(circle at 13% 88%, rgba(255, 70, 89, 0.16), transparent 28%), #101114;
-  color: #FBFAF8;
+  background: #0E1015;
+  color: #F3F4F6;
+  --red: #FF3B4E;
+  --red-strong: #E11D48;
+  --line: #272B36;
+  --muted: #9CA3AF;
 }
-.app-shell.light { background: #ECECEF; color: #141519; }
+.app-shell.light {
+  background: #ECEEF2;
+  color: #111827;
+  --red: #D9232D;
+  --red-strong: #B91C26;
+  --line: #E5E7EB;
+  --muted: #6B7280;
+}
 
 /* Brand Logo */
 .brand { display: inline-flex; align-items: center; gap: 8px; width: fit-content; color: currentColor; }
@@ -74,10 +85,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
 }
 .brand-stacked .brand-word { font-size: 21px; }
 
-/* Mobile Stage */
+/* Responsive Editorial Stage */
 .app-stage {
   width: 100%;
-  max-width: 430px;
+  max-width: 680px;
   min-height: 100vh;
   height: 100vh;
   overflow: hidden;
@@ -85,19 +96,21 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   background: var(--ink);
   border-left: 1px solid rgba(255, 255, 255, 0.07);
   border-right: 1px solid rgba(255, 255, 255, 0.07);
-  color: #FBFAF8;
-  box-shadow: 0 0 65px rgba(0, 0, 0, 0.38);
+  color: #F3F4F6;
+  box-shadow: 0 0 40px rgba(0, 0, 0, 0.18);
   display: flex;
   flex-direction: column;
 }
 .app-shell.light .app-stage {
   background: var(--light-bg);
   color: var(--light-text);
-  border-color: rgba(0, 0, 0, 0.07);
+  border-color: rgba(0, 0, 0, 0.08);
+  box-shadow: 0 0 36px rgba(17, 24, 39, 0.08);
 }
 
-/* Status Bar */
-.status-bar {
+/* Status Bar (hidden on web; real OS/browser chrome shown) */
+.status-bar { display: none !important; }
+.status-bar-unused {
   position: absolute;
   z-index: 40;
   top: 0;
@@ -494,7 +507,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
 
 /* Shared Top Headers & Subheaders */
 .top-bar {
-  padding: 42px 16px 8px;
+  padding: 14px 16px 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -548,160 +561,331 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
 }
 .app-shell:not(.light) .bell-dot { border-color: var(--ink); }
 
-/* Home List View (07) */
+/* Home Editorial Feed (Redesigned) */
 .home-topbar {
-  padding: 44px 18px 10px;
+  padding: 12px 16px 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
   flex: 0 0 auto;
+  position: relative;
 }
-.reels-pill-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: 1px solid rgba(255, 70, 89, 0.3);
-  background: rgba(255, 70, 89, 0.1);
-  color: var(--red);
-  border-radius: 20px;
-  padding: 5px 10px;
-  font-size: 11px;
-  font-weight: 700;
+.app-shell.light .home-topbar { background: #FFFFFF; border-color: #E5E7EB; }
+.more-menu-wrap { position: relative; }
+.more-popover {
+  position: absolute;
+  top: 40px;
+  right: 0;
+  z-index: 60;
+  min-width: 224px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 6px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
+  display: grid;
+  gap: 2px;
 }
-.h-scroll-tabs {
+.app-shell.light .more-popover { background: #FFFFFF; box-shadow: 0 12px 30px rgba(17, 24, 39, 0.14); }
+.more-popover button {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
   display: flex;
-  gap: 18px;
-  overflow-x: auto;
-  white-space: nowrap;
-  padding: 0 18px;
-  scrollbar-width: none;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
+.more-popover button:hover { background: rgba(217, 35, 45, 0.1); color: var(--red); }
+
+.cat-bar-wrap {
+  display: flex;
+  align-items: center;
+  background: var(--surface);
   border-bottom: 1px solid var(--line);
   flex: 0 0 auto;
 }
+.app-shell.light .cat-bar-wrap { background: #FFFFFF; border-color: #E5E7EB; }
+.h-scroll-tabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  white-space: nowrap;
+  padding: 8px 8px 8px 14px;
+  scrollbar-width: none;
+}
 .h-scroll-tabs::-webkit-scrollbar { display: none; }
-.h-scroll-tabs button, .reel-tabs button {
+.h-scroll-tabs button {
   flex: 0 0 auto;
   border: 0;
   background: transparent;
   color: var(--muted);
-  padding: 10px 0 10px;
-  font-size: 12px;
+  padding: 6px 12px;
+  font-size: 13px;
   font-weight: 600;
+  border-radius: 999px;
   position: relative;
 }
-.h-scroll-tabs button.active { color: var(--red); font-weight: 800; }
+.h-scroll-tabs button.active {
+  color: var(--red);
+  font-weight: 700;
+}
 .h-scroll-tabs button.active:after {
   content: '';
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  left: 10px;
+  right: 10px;
+  bottom: -2px;
   height: 2.5px;
   border-radius: 2px;
   background: var(--red);
 }
+.h-scroll-tabs button.cat-all-pill.active {
+  background: var(--red);
+  color: #FFFFFF;
+}
+.h-scroll-tabs button.cat-all-pill.active:after { display: none; }
+.cat-scroll-cue {
+  width: 34px;
+  height: 36px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  flex: 0 0 34px;
+}
+
 .home-content {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 12px 16px 86px;
+  padding: 10px 14px 86px;
   scrollbar-width: thin;
   scrollbar-color: #3A3C45 transparent;
 }
-.news-list { display: grid; gap: 10px; }
-.news-card {
-  min-height: 108px;
-  position: relative;
-  display: flex;
-  gap: 12px;
-  padding: 10px;
-  background: var(--surface);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 12px;
-  cursor: pointer;
-  transition: background 0.15s, transform 0.15s;
-}
-.news-card:hover { background: #23262E; transform: translateY(-1px); }
-.news-card > img {
-  width: 96px;
-  min-width: 96px;
-  height: 90px;
-  object-fit: cover;
-  border-radius: 9px;
-  background: #30333B;
-}
-.news-copy {
+.news-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+
+/* Editorial NewsCard */
+.editorial-card {
   min-width: 0;
-  flex: 1;
-  padding: 0 22px 0 0;
+  max-width: 100%;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 14px;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
-.meta-line {
+.app-shell.light .editorial-card {
+  background: #FFFFFF;
+  border-color: #E5E7EB;
+  box-shadow: 0 1px 4px rgba(17, 24, 39, 0.04);
+}
+.editorial-card:hover { transform: translateY(-1px); }
+.ec-top-row {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 10px;
-  margin-bottom: 5px;
+  justify-content: space-between;
+  gap: 8px;
 }
-.category-tag {
+.ec-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.cat-pill {
   display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(217, 35, 45, 0.12);
   color: var(--red);
-  background: rgba(255, 70, 89, 0.12);
-  border-radius: 4px;
-  padding: 3px 6px;
-  font-size: 9px;
-  line-height: 1;
+  font-size: 10.5px;
   font-weight: 800;
+  letter-spacing: 0.4px;
   text-transform: uppercase;
-  letter-spacing: 0.3px;
 }
-.news-copy h3 {
-  font-size: 13px;
-  line-height: 1.32;
-  margin: 0;
-  font-weight: 700;
+.cat-pill.green { background: #ECFDF5; color: #15803D; }
+.app-shell:not(.light) .cat-pill.green { background: #0F291E; color: #6EE7B7; }
+.state-pill {
+  display: inline-flex;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.app-shell.light .state-pill { background: #F3F4F6; color: #374151; }
+.card-date { font-size: 11.5px; color: var(--muted); white-space: normal; text-align: right; flex-shrink: 1; }
+
+.ec-body { display: flex; align-items: flex-start; gap: 12px; }
+.ec-copy { flex: 1; min-width: 0; }
+.ec-copy h3 {
+  font-family: 'Manrope', 'DM Sans', sans-serif;
+  font-size: 17px;
+  line-height: 1.28;
+  font-weight: 800;
+  margin: 0 0 6px;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.source-line {
-  margin-top: auto;
-  padding-top: 7px;
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  color: #9C9FA8;
-  font-size: 10.5px;
+.ec-snippet {
+  font-size: 13.5px;
+  line-height: 1.44;
+  color: #D1D5DB;
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
-.verification-pending { color: #A2A4AD; font-size: 10px; font-weight: 700; letter-spacing: .04em; }
-.verified {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: #22C55E;
-  font-size: 10px;
-  font-weight: 600;
-  white-space: nowrap;
+.app-shell.light .ec-snippet { color: #4B5563; }
+.ec-thumb-wrap {
+  position: relative;
+  width: 96px;
+  min-width: 96px;
+  height: 88px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface-2);
 }
-.save-mini {
+.ec-thumb-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.illustrative-badge {
   position: absolute;
-  right: 8px;
-  top: 8px;
+  left: 4px;
+  right: 4px;
+  bottom: 4px;
+  background: rgba(0, 0, 0, 0.75);
+  color: #FFFFFF;
+  font-size: 9px;
+  font-weight: 600;
+  text-align: center;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+/* Translation Notice Banners */
+.tx-banner {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid #FDE68A;
+  background: #FFF8E1;
+  color: #78350F;
+  margin-bottom: 10px;
+}
+.app-shell:not(.light) .tx-banner { border-color: #57441A; background: #2B2312; color: #FDE68A; }
+.tx-banner.translated { border-color: #BBF7D0; background: #F0FDF4; color: #166534; }
+.app-shell:not(.light) .tx-banner.translated { border-color: #1E4631; background: #13221A; color: #86EFAC; }
+.tx-banner-copy { flex: 1; min-width: 0; }
+.tx-banner-copy b { display: block; font-size: 12.5px; font-weight: 700; }
+.tx-banner-copy small { display: block; font-size: 11.5px; line-height: 1.32; color: #4B5563; margin-top: 2px; }
+.app-shell:not(.light) .tx-banner-copy small { color: #D1D5DB; }
+.tx-card-inline {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid #FDE68A;
+  background: #FFF8E1;
+  color: #92400E;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.app-shell:not(.light) .tx-card-inline { border-color: #57441A; background: #2B2312; color: #FDE68A; }
+
+/* Verification Notice Panel */
+.verify-panel {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid #BFDBFE;
+  background: #EFF6FF;
+}
+.verify-panel .vp-ico { flex: 0 0 auto; color: #1D4ED8; margin-top: 1px; }
+.verify-panel .vp-title { display: block; font-size: 12.5px; font-weight: 700; color: #1D4ED8; line-height: 1.25; }
+.verify-panel .vp-sub { display: block; font-size: 11.5px; line-height: 1.35; color: #374151; margin-top: 2px; }
+.verify-panel.corr { border-color: #A7F3D0; background: #ECFDF5; }
+.verify-panel.corr .vp-ico, .verify-panel.corr .vp-title { color: #15803D; }
+.verify-panel.dev { border-color: #FDE68A; background: #FFFBEB; }
+.verify-panel.dev .vp-ico, .verify-panel.dev .vp-title { color: #B45309; }
+.verify-panel.unver { border-color: #E5E7EB; background: #F3F4F6; }
+.verify-panel.unver .vp-ico, .verify-panel.unver .vp-title { color: #4B5563; }
+.app-shell:not(.light) .verify-panel { border-color: #1E3A5F; background: #132238; }
+.app-shell:not(.light) .verify-panel .vp-ico, .app-shell:not(.light) .verify-panel .vp-title { color: #93C5FD; }
+.app-shell:not(.light) .verify-panel .vp-sub { color: #D1D5DB; }
+.app-shell:not(.light) .verify-panel.corr { border-color: #1B4D38; background: #0E291D; }
+.app-shell:not(.light) .verify-panel.corr .vp-ico, .app-shell:not(.light) .verify-panel.corr .vp-title { color: #6EE7B7; }
+.app-shell:not(.light) .verify-panel.dev { border-color: #59421B; background: #2B2111; }
+.app-shell:not(.light) .verify-panel.dev .vp-ico, .app-shell:not(.light) .verify-panel.dev .vp-title { color: #FCD34D; }
+.app-shell:not(.light) .verify-panel.unver { border-color: #333847; background: #1E212B; }
+.app-shell:not(.light) .verify-panel.unver .vp-ico, .app-shell:not(.light) .verify-panel.unver .vp-title { color: #9CA3AF; }
+
+.ec-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--muted);
+  min-width: 0;
+}
+.ec-publisher {
+  flex: 1 1 110px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: #374151;
+}
+.app-shell:not(.light) .ec-publisher { color: #D1D5DB; }
+.ec-bookmark-btn {
   border: 0;
   background: transparent;
-  color: #9EA1AA;
+  color: var(--muted);
   padding: 4px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
 }
-.save-mini.is-saved { color: var(--red); }
-.news-card.compact { min-height: 92px; padding: 9px; }
-.news-card.compact > img { height: 74px; width: 82px; min-width: 82px; }
-.news-card.compact .news-copy h3 { font-size: 12px; -webkit-line-clamp: 2; }
-.news-card.compact .source-line { padding-top: 5px; }
+.ec-bookmark-btn.is-saved { color: var(--red); }
+.story-count { font-size: 11.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.read-story-btn {
+  width: 100%;
+  min-height: 40px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--red);
+  color: #FFFFFF;
+  font-size: 13.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.read-story-btn:hover { background: var(--red-strong); }
 
 /* Bottom Navigation */
 .bottom-nav {
@@ -876,60 +1060,149 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
 .app-shell.light .reels-screen .nav-item { color: #A0A2AA; }
 .app-shell.light .reels-screen .nav-item.active { color: var(--red); }
 
-/* Article Detail (08) */
+/* Article Detail Editorial Briefing */
 .detail-toolbar {
-  padding: 40px 14px 10px;
+  padding: 12px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  background: var(--surface);
   border-bottom: 1px solid var(--line);
   flex: 0 0 auto;
 }
-.detail-toolbar .brand { margin-left: 10px; }
+.app-shell.light .detail-toolbar { background: #FFFFFF; }
+.detail-toolbar .brand { margin-left: 6px; }
 .article-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px 18px 34px;
+  padding: 16px 18px 40px;
 }
 .article-cat-pill {
   display: inline-block;
-  background: rgba(255, 70, 89, 0.12);
+  background: rgba(217, 35, 45, 0.12);
   color: var(--red);
-  padding: 4px 9px;
-  border-radius: 5px;
-  font-size: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.4px;
   text-transform: uppercase;
 }
 .article-title {
   font-family: 'Manrope', sans-serif;
-  font-size: 22px;
+  font-size: 23px;
   line-height: 1.24;
-  letter-spacing: -0.6px;
-  margin: 10px 0 10px;
+  letter-spacing: -0.5px;
+  margin: 10px 0 8px;
   font-weight: 800;
 }
 .article-meta {
   display: flex;
-  gap: 7px;
+  flex-wrap: wrap;
+  gap: 6px;
   align-items: center;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--muted);
   margin-bottom: 14px;
 }
 .article-hero-card {
+  position: relative;
   border-radius: 12px;
   overflow: hidden;
-  height: 196px;
+  max-height: 240px;
   background: #292C34;
-  margin-bottom: 18px;
+  margin-bottom: 6px;
 }
-.article-hero-card img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.article-hero-card img { width: 100%; height: 100%; max-height: 240px; object-fit: cover; display: block; }
+.hero-ill-badge {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  background: rgba(0, 0, 0, 0.74);
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+.hero-credit { font-size: 11.5px; color: var(--muted); margin-bottom: 16px; }
+.hero-credit a { color: var(--red); text-decoration: underline; }
+.editorial-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 18px 0 10px;
+}
+.editorial-sec-head i {
+  display: block;
+  width: 3.5px;
+  height: 19px;
+  border-radius: 2px;
+  background: var(--red);
+  flex: 0 0 3.5px;
+}
+.editorial-sec-head h3 { font-size: 16px; font-weight: 800; margin: 0; }
 .article-summary { margin: 0 0 18px; }
-.article-summary h3 { color: var(--red); font-size: 14px; font-weight: 800; margin: 0 0 8px; }
-.article-summary p { font-size: 13px; line-height: 1.62; color: #C2C4CC; margin: 0 0 10px; }
+.article-summary p { font-size: 15px; line-height: 1.62; color: #E5E7EB; margin: 0 0 10px; }
+.app-shell.light .article-summary p { color: #1F2937; }
+.key-details-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 8px 0 18px;
+}
+.kd-item {
+  flex: 1 1 160px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.kd-item svg { color: var(--muted); flex: 0 0 auto; margin-top: 2px; }
+.kd-item small { display: block; font-size: 11px; font-weight: 700; color: var(--muted); }
+.kd-item span { display: block; font-size: 12.5px; line-height: 1.38; margin-top: 2px; }
+.why-box {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 18px;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.app-shell.light .why-box { background: #F3F4F6; color: #374151; }
+.detail-cta-stack { display: grid; gap: 10px; margin: 16px 0 22px; }
+.report-cta-btn {
+  width: 100%;
+  min-height: 44px;
+  border-radius: 999px;
+  border: 1px solid rgba(217, 35, 45, 0.32);
+  background: #FEF2F2;
+  color: var(--red);
+  font-size: 13.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.app-shell:not(.light) .report-cta-btn { background: #28161A; border-color: #5C262C; }
+.open-orig-btn {
+  width: 100%;
+  min-height: 46px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--red);
+  color: #FFFFFF;
+  font-size: 14.5px;
+  font-weight: 700;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.open-orig-btn:hover { background: var(--red-strong); }
 .source-card {
   width: 100%;
   display: flex;
@@ -1552,7 +1825,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   --line: rgba(0, 0, 0, 0.085);
   color: #141519;
 }
-.app-shell.light .news-card,
+.app-shell.light .editorial-card,
 .app-shell.light .profile-stats > div,
 .app-shell.light .profile-menu button,
 .app-shell.light .settings-group button,
@@ -1562,18 +1835,17 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
 .app-shell.light .notification-preference,
 .app-shell.light .saved-pills button:not(.active) {
   background: #FFFFFF;
-  border-color: rgba(0, 0, 0, 0.08);
-  color: #141519;
+  border-color: #E5E7EB;
+  color: #111827;
 }
-.app-shell.light .news-card:hover { background: #F8F8FA; }
-.app-shell.light .news-copy h3,
+.app-shell.light .editorial-card:hover { background: #FCFCFD; }
+.app-shell.light .ec-copy h3,
 .app-shell.light .article-title,
 .app-shell.light .page-title-block h1,
-.app-shell.light .top-bar-title { color: #141519; }
-.app-shell.light .source-line,
-.app-shell.light .article-summary p,
+.app-shell.light .top-bar-title { color: #111827; }
+.app-shell.light .ec-footer,
 .app-shell.light .why-card p,
-.app-shell.light .notification-row small { color: #5E626C; }
+.app-shell.light .notification-row small { color: #4B5563; }
 .app-shell.light .bottom-nav {
   background: rgba(255, 255, 255, 0.97);
   border-color: rgba(0, 0, 0, 0.08);
@@ -1651,8 +1923,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   }
 }
 @media (max-width: 390px) {
-  .onboarding { padding-left: 20px; padding-right: 20px; }
-  .news-card > img { width: 88px; min-width: 88px; }
+  .onboarding { padding-left: 18px; padding-right: 18px; }
+  .ec-thumb-wrap { width: 84px; min-width: 84px; height: 78px; }
+  .ec-copy h3 { font-size: 15.5px; }
   .reel-content { left: 16px; right: 68px; }
   .reel-content h1 { font-size: 19px; }
   .reel-tabs { gap: 14px; }
@@ -2069,9 +2342,143 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   };
 
   const formatPublishedAt = value => {
-    if (!value) return 'Publication time unavailable';
+    if (!value) return 'Date unavailable';
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? 'Publication time unavailable' : date.toLocaleString('en-IN');
+    if (Number.isNaN(date.getTime())) return 'Date unavailable';
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return `${date.getDate()} ${months[date.getMonth()]} ${date.getFullYear()}`;
+  };
+
+  const formatDateAndAge = (value, fallbackAgo = '') => {
+    if (!value) return fallbackAgo || 'Date unavailable';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return fallbackAgo || 'Date unavailable';
+    const base = formatPublishedAt(value);
+    const diffSec = Math.floor((Date.now() - date.getTime()) / 1000);
+    if (diffSec < 0) return `${base} • Date unverified`;
+    if (diffSec < 60) return `${base} • Just now`;
+    const mins = Math.floor(diffSec / 60);
+    if (mins < 60) return `${base} • ${mins}m ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `${base} • ${hrs}h ago`;
+    const days = Math.floor(hrs / 24);
+    return `${base} • ${days}d ago`;
+  };
+
+  const isPlaceholderMeta = val => {
+    const v = String(val || '').trim().toLowerCase().replace(/[.\s]+$/g, '');
+    return !v || ['unknown', 'none', 'n/a', 'na', 'not specified', 'not stated', 'not available', 'unspecified'].includes(v);
+  };
+
+  const parseEditorialSummary = (headline, summary) => {
+    const raw = String(summary || '').trim();
+    const h = String(headline || '').trim();
+    const stripHead = text => {
+      let s = String(text || '').trim();
+      if (h && s.toLowerCase().startsWith(h.toLowerCase())) {
+        s = s.slice(h.length).trim();
+      }
+      s = s.replace(/^[.\:\-\u2013\u2014,\s]+/, '').trim();
+      return s;
+    };
+    const specs = [
+      { re: /^What happened\?\s*/i, key: 'what_happened' },
+      { re: /^Who was involved\?\s*/i, key: 'who_involved' },
+      { re: /^When and where\?\s*/i, key: 'when_where' },
+      { re: /^Why did it happen\?\s*/i, key: 'why' },
+      { re: /^Important details[:\s]*/i, key: 'important_details' },
+      { re: /^What happens next\?\s*/i, key: 'what_next' },
+      { re: /^Who is affected\?\s*/i, key: 'who_affected' },
+      { re: /^What is the impact\?\s*/i, key: 'impact' },
+      { re: /^Why does it matter\?\s*/i, key: 'why_it_matters' },
+      { re: /^What is still unknown\?\s*/i, key: 'unknown' }
+    ];
+    const paras = raw.split(/\r?\n\s*\r?\n/).map(p => p.trim()).filter(Boolean);
+    const extracted = {};
+    const plain = [];
+    let structured = false;
+    for (const p of paras) {
+      let matched = null;
+      let body = p;
+      for (const sp of specs) {
+        const m = p.match(sp.re);
+        if (m) {
+          matched = sp.key;
+          body = p.slice(m[0].length).trim();
+          structured = true;
+          break;
+        }
+      }
+      if (matched) {
+        if (!isPlaceholderMeta(body)) extracted[matched] = body;
+      } else if (!isPlaceholderMeta(p)) {
+        plain.push(p);
+      }
+    }
+    if (!structured) {
+      const cleaned = stripHead(raw) || raw;
+      return { narrative: cleaned, keyDetails: [] };
+    }
+    const storyParas = [];
+    for (const k of ['what_happened', 'why', 'impact', 'what_next']) {
+      if (extracted[k]) storyParas.push(stripHead(extracted[k]));
+    }
+    if (!storyParas.length && extracted.why_it_matters) storyParas.push(stripHead(extracted.why_it_matters));
+    if (!storyParas.length && plain.length) storyParas.push(stripHead(plain.join(' ')));
+    const keyDetails = [];
+    if (extracted.when_where) keyDetails.push({ label: 'When & Where', value: extracted.when_where, kind: 'date' });
+    if (extracted.who_involved) keyDetails.push({ label: 'Involved', value: extracted.who_involved, kind: 'org' });
+    if (extracted.who_affected) keyDetails.push({ label: 'Who Is Affected', value: extracted.who_affected, kind: 'people' });
+    if (extracted.important_details) keyDetails.push({ label: 'Important Details', value: extracted.important_details, kind: 'impact' });
+    if (extracted.unknown) keyDetails.push({ label: 'Open Questions', value: extracted.unknown, kind: 'info' });
+    return {
+      narrative: storyParas.length ? storyParas.join('\n\n') : (stripHead(raw) || raw),
+      keyDetails
+    };
+  };
+
+  const cleanCardSnippet = (headline, summary) => {
+    const parsed = parseEditorialSummary(headline, summary);
+    const first = parsed.narrative.split(/\r?\n\s*\r?\n/)[0] || '';
+    return first.trim();
+  };
+
+  const verificationNoticeHtml = (n, compact = true) => {
+    const vType = String(n.verificationType || '').toLowerCase();
+    const auth = (n.issuingAuthority && String(n.issuingAuthority).trim()) || n.source || 'Recognised Institution';
+    let cls = 'unver';
+    let icon = ico('help', compact ? 17 : 19);
+    let title = 'Unverified';
+    let sub = 'Verification evidence is insufficient.';
+    if (vType === 'official_source') {
+      cls = '';
+      icon = ico('shield', compact ? 17 : 19);
+      title = `Official Source: ${auth}`;
+      sub = compact
+        ? 'Published directly by the issuing institution.'
+        : 'Published directly by the issuing institution. This does not indicate independent journalistic corroboration.';
+    } else if (['cross_verified', 'independently_corroborated', 'multi_source'].includes(vType) && !n.isSingleSource) {
+      cls = 'corr';
+      icon = ico('verifiedBadge', compact ? 17 : 19);
+      const cnt = (n.corroborationCount && n.corroborationCount >= 2) ? `${n.corroborationCount}+` : '2+';
+      title = `Corroborated by ${cnt} Sources`;
+      sub = compact
+        ? 'Independently reported across multiple direct publishers.'
+        : `Supported by ${cnt} genuinely independent publishers with traceable URLs.`;
+    } else if (vType === 'flagged_conflict' || vType === 'conflicting_reports') {
+      cls = 'unver';
+      title = 'Unverified / Conflicting Reports';
+      sub = 'Source accounts contain conflicting claims and require verification.';
+    } else if (vType === 'single_source' || n.isSingleSource) {
+      cls = 'dev';
+      icon = ico('clock', compact ? 17 : 19);
+      title = 'Developing · Single Source';
+      sub = 'Reported by a single outlet; awaiting independent corroboration.';
+    }
+    return `<div class="verify-panel ${cls}">
+      <span class="vp-ico">${icon}</span>
+      <div><span class="vp-title">${esc(title)}</span><span class="vp-sub">${esc(sub)}</span></div>
+    </div>`;
   };
 
   const txItem = n => {
@@ -2139,29 +2546,30 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   const translateLoadedNews = async (targetLang, specificIds = null) => {
     const lang = (targetLang || state.language || 'en').toLowerCase();
     if (!location.protocol.startsWith('http') || lang === 'en') return;
-    const pool = specificIds
-      ? specificIds.map(String)
-      : NEWS.filter(n => !n.isDemo).map(n => n.id);
-    const missing = pool.filter(id => {
+    const pool = (specificIds ? specificIds.map(String) : NEWS.filter(n => !n.isDemo).map(n => n.id)).slice(0, 15);
+    const missingAll = pool.filter(id => {
       const k = txCacheKey(id, lang);
       return !TX_CACHE[k] && !txPending.has(k);
-    }).slice(0, 3);
-    if (!missing.length) return;
-    missing.forEach(id => txPending.add(txCacheKey(id, lang)));
-    try {
-      const res = await fetch(`${apiOrigin()}/translate/batch`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ card_ids: missing, target_lang: lang, include_content: false })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        (data.items || []).forEach(applyServerTranslationRecord);
-        saveTxCache();
-        render();
+    });
+    if (!missingAll.length) return;
+    for (let i = 0; i < missingAll.length; i += 3) {
+      const chunk = missingAll.slice(i, i + 3);
+      chunk.forEach(id => txPending.add(txCacheKey(id, lang)));
+      try {
+        const res = await fetch(`${apiOrigin()}/translate/batch`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ card_ids: chunk, target_lang: lang, include_content: false })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          (data.items || []).forEach(applyServerTranslationRecord);
+          saveTxCache();
+          render();
+        }
+      } catch {} finally {
+        chunk.forEach(id => txPending.delete(txCacheKey(id, lang)));
       }
-    } catch {} finally {
-      missing.forEach(id => txPending.delete(txCacheKey(id, lang)));
     }
   };
 
@@ -2277,10 +2685,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   const sourceBadgeClass = s => s === 'TOI' ? 'toi' : s === 'NDTV' ? 'ndtv' : s === 'The Hindu' ? 'hindu' : '';
 
   const bottomNav = () => `<nav class="bottom-nav">
-    <button class="nav-item ${['home', 'reels', 'search', 'notifications'].includes(state.screen) ? 'active' : ''}" data-go="home">${ico('home', 20, ['home', 'reels'].includes(state.screen))}<span>${esc(tr('home'))}</span></button>
-    <button class="nav-item ${state.screen === 'explore' ? 'active' : ''}" data-go="explore">${ico('explore', 20)}<span>${esc(tr('explore'))}</span></button>
+    <button class="nav-item ${['home', 'reels', 'notifications', 'explore'].includes(state.screen) ? 'active' : ''}" data-go="home">${ico('home', 20, ['home', 'reels'].includes(state.screen))}<span>${esc(tr('home'))}</span></button>
     <button class="nav-item ${state.screen === 'saved' ? 'active' : ''}" data-go="saved">${ico('bookmark', 20, state.screen === 'saved')}<span>${esc(tr('saved'))}</span></button>
-    <button class="nav-item ${['profile', 'settings', 'language-settings', 'interests', 'history', 'theme'].includes(state.screen) ? 'active' : ''}" data-go="profile">${ico('user', 20, ['profile', 'settings', 'theme'].includes(state.screen))}<span>${esc(tr('profile'))}</span></button>
+    <button class="nav-item ${state.screen === 'search' ? 'active' : ''}" data-go="search">${ico('search', 20)}<span>Search</span></button>
+    <button class="nav-item ${['settings', 'profile', 'language-settings', 'interests', 'history', 'theme'].includes(state.screen) ? 'active' : ''}" data-go="settings">${ico('settings', 20)}<span>${esc(tr('settings'))}</span></button>
   </nav>`;
 
   const topHeader = (title, right = '') => `
@@ -2295,28 +2703,39 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
     `<button class="language-option ${state.language === l.code ? 'selected' : ''}" data-lang="${l.code}"><span><strong>${l.code === 'en' ? 'English' : l.native}</strong><small>${l.name}${l.rtl ? ' · RTL' : ''}</small><small>${l.code === 'en' ? 'Original source language' : 'Experimental translation; quality not validated; original available'}</small></span>${state.language === l.code ? ico('check', 18) : ''}</button>`
   ).join('')}</div>`;
 
-  const newsCard = (n, compact = false, showFilledSave = false) => {
+  const newsCard = (n, compact = false, showFilledSave = false, idx = null, total = null) => {
     const t = txItem(n);
     const isSaved = state.saved.includes(n.id);
     const copyDir = t.txRtl ? 'rtl-copy' : 'ltr-copy';
-    const langObj = LANGS.find(l => l.code === state.language);
-    return `<article class="news-card ${compact ? 'compact' : ''}" data-article="${n.id}">
-      ${n.image ? `<img src="${n.image}" alt="">` : ''}
-      <div class="news-copy ${copyDir}">
-        <div class="meta-line">
-          <span class="category-tag">${esc(t.categoryLabel)}</span>
-          ${t.extraTagLabel ? `<span class="category-tag">${esc(t.extraTagLabel)}</span>` : ''}
-          ${t.txStatus === 'translated' ? `<span class="tx-status-pill">${esc(langObj ? langObj.name : state.language)}</span>` : t.txStatus === 'unavailable' ? `<span class="tx-status-pill unavailable">Original · Translation unavailable</span>` : ''}
-          <span>${esc(t.agoLabel)}</span>
+    const snippet = cleanCardSnippet(t.title, t.summary);
+    const hasPermittedImg = Boolean(n.image && n.imageAuthor && n.imageAuthorUrl);
+    const isGreenCat = ['national', 'india'].includes(String(n.category || '').toLowerCase());
+    const dateLabel = formatDateAndAge(n.publishedAt, t.agoLabel);
+    const counterLabel = (idx !== null && total !== null) ? `Story ${idx} of ${total}` : '';
+    return `<article class="editorial-card ${compact ? 'compact' : ''}" data-article="${n.id}">
+      <div class="ec-top-row">
+        <div class="ec-badges">
+          <span class="cat-pill ${isGreenCat ? 'green' : ''}">${esc(t.categoryLabel)}</span>
+          ${t.extraTagLabel ? `<span class="state-pill">${esc(t.extraTagLabel)}</span>` : ''}
         </div>
-        <h3>${esc(t.title)}</h3>
-        <div class="source-line">
-          ${n.source ? `<span>${esc(n.source)}</span>` : ''}
-          ${n.image && n.imageAuthor && n.imageAuthorUrl ? `<span class="verification-pending">Illustrative image · ${esc(n.imageAuthor)}</span>` : ''}
-          ${n.verificationType === 'official_source' && n.verifiedStatus === 'published' ? `<span class="verified">OFFICIAL SOURCE</span>` : (n.verificationType === 'cross_verified' && n.verifiedStatus === 'published' ? `<span class="verified">${ico('verifiedBadge', 13)} VERIFIED</span>` : `<span class="verification-pending">${n.verificationType === 'single_source' ? 'DEVELOPING' : 'UNVERIFIED'}</span>`)}
-        </div>
+        <span class="card-date">${esc(dateLabel)}</span>
       </div>
-      <button class="save-mini ${isSaved ? 'is-saved' : ''}" data-save="${n.id}" aria-label="Save story">${ico('bookmark', 17, showFilledSave && isSaved ? true : isSaved)}</button>
+      <div class="ec-body ${copyDir}">
+        <div class="ec-copy">
+          <h3>${esc(t.title)}</h3>
+          ${snippet ? `<p class="ec-snippet">${esc(snippet)}</p>` : ''}
+        </div>
+        ${hasPermittedImg ? `<div class="ec-thumb-wrap"><img src="${n.image}" alt=""><span class="illustrative-badge">${esc(n.imageCaption || 'Illustrative image')}</span></div>` : ''}
+      </div>
+      ${t.txStatus === 'unavailable' ? `<div class="tx-card-inline">${ico('globe', 14)} <span>Original language shown — Translation unavailable</span></div>` : ''}
+      ${verificationNoticeHtml(n, true)}
+      <div class="ec-footer">
+        ${ico('globe', 14)}
+        <span class="ec-publisher">${esc(n.source || 'Attributed Publisher')}</span>
+        <button class="ec-bookmark-btn ${isSaved ? 'is-saved' : ''}" data-save="${n.id}" aria-label="Save story">${ico('bookmark', 18, showFilledSave && isSaved ? true : isSaved)}</button>
+        ${counterLabel ? `<span class="story-count">${esc(counterLabel)} ${ico('chevron', 14)}</span>` : ''}
+      </div>
+      <button class="read-story-btn" data-article="${n.id}">Read Full Story ${ico('arrow', 15)}</button>
     </article>`;
   };
 
@@ -2539,7 +2958,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
         <div class="reel-source">
           <span class="source-avatar ${sourceBadgeClass(n.source)}">${esc(n.sourceShort)}</span>
           <b>${esc(n.source)}</b>
-          ${n.verificationType === 'official_source' && n.verifiedStatus === 'published' ? `<span class="verified">OFFICIAL SOURCE</span>` : (n.verificationType === 'cross_verified' && n.verifiedStatus === 'published' ? `<span class="verified">${ico('verifiedBadge', 13)} VERIFIED</span>` : `<span class="verification-pending">UNVERIFIED</span>`)}
+          ${n.verificationType === 'official_source' && n.verifiedStatus === 'published' ? `<span class="verified">OFFICIAL SOURCE</span>` : (n.verificationType === 'cross_verified' && n.verifiedStatus === 'published' ? `<span class="verified">${ico('verifiedBadge', 13)} CORROBORATED</span>` : `<span class="verification-pending">${n.verificationType === 'single_source' ? 'DEVELOPING' : 'UNVERIFIED'}</span>`)}
         </div>
         ${n.image && n.imageAuthor && n.imageAuthorUrl ? `<div class="article-meta" style="margin-top:6px;font-size:11px;">Illustrative image · <a href="${esc(n.imageAuthorUrl)}" target="_blank" rel="noopener noreferrer">Photo by ${esc(n.imageAuthor)}</a>${n.imageSourceUrl ? ` on <a href="${esc(n.imageSourceUrl)}" target="_blank" rel="noopener noreferrer">${esc(n.imageSourceName || 'Unsplash')}</a>` : ''}</div>` : ''}
       </div>
@@ -2557,82 +2976,174 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
     </section>`;
   };
 
+  const feedTxBanner = list => {
+    if (state.language === 'en') return '';
+    const langObj = LANGS.find(l => l.code === state.language) || LANGS[0];
+    const hasTx = list.some(n => {
+      const e = TX_CACHE[txCacheKey(n.id, state.language)];
+      return e && e.status === 'translated';
+    });
+    const hasUnavail = list.some(n => {
+      const e = TX_CACHE[txCacheKey(n.id, state.language)];
+      return e && e.status === 'unavailable';
+    });
+    if (hasTx) {
+      return `<div class="tx-banner translated">
+        ${ico('globe', 18)}
+        <div class="tx-banner-copy">
+          <b>Translated to ${esc(langObj.name)}</b>
+          <small>Experimental translation; quality not validated; original available.</small>
+        </div>
+      </div>`;
+    }
+    if (hasUnavail) {
+      return `<div class="tx-banner">
+        ${ico('globe', 18)}
+        <div class="tx-banner-copy">
+          <b>Original language shown</b>
+          <small>Translation unavailable for one or more articles below.</small>
+        </div>
+      </div>`;
+    }
+    return '';
+  };
+
   /* 07. News List View */
   const homeScreen = () => {
     const regTab = state.region !== 'All India (National)' ? state.region : 'Telangana';
     const filterButtons = [
-      { key: 'Top Stories', label: tr('top') },
-      { key: regTab, label: trRegion(regTab) },
-      { key: 'National', label: tr('reg_National') },
-      { key: 'World', label: trTopic('World') },
+      { key: 'Top Stories', label: 'All', isAll: true },
+      { key: 'Technology', label: trTopic('Technology') },
+      { key: 'National', label: 'India' },
       { key: 'Business', label: trTopic('Business') },
-      { key: 'Technology', label: trTopic('Technology') }
+      { key: 'Politics', label: trTopic('Politics') },
+      { key: 'Science', label: trTopic('Science') },
+      { key: 'World', label: trTopic('World') },
+      { key: 'Environment', label: trTopic('Environment') },
+      { key: regTab, label: trRegion(regTab) }
     ];
     const visible = currentNewsList();
-    const hasUnread = state.readNotifs.length < 1;
-    return `<div class="home-topbar">
+    return `<header class="home-topbar">
       ${logo(true, state.theme === 'dark')}
       <div class="header-actions">
-        <button class="reels-pill-btn" data-action="reels">${ico('play', 12)}<span>${esc(tr('watchReels'))}</span></button>
-        ${btn('search', ico('search', 19), 'icon-btn', 'aria-label="Search"')}
-        ${btn('notifications', `${ico('bell', 19)}${hasUnread ? '<i class="bell-dot"></i>' : ''}`, 'icon-btn', 'aria-label="Notifications"')}
+        ${btn('search', ico('search', 19), 'icon-btn', 'aria-label="Search news" title="Search"')}
+        <button class="icon-btn" data-go="saved" aria-label="Saved stories" title="Saved">${ico('bookmark', 19)}</button>
+        <button class="icon-btn" data-go="settings" aria-label="Filters & Preferences" title="Filters">${ico('prefs', 19)}</button>
+        <div class="more-menu-wrap">
+          <button class="icon-btn" data-action="toggle-more" aria-label="More options" title="More options">${ico('more', 19)}</button>
+          ${state.modal === 'more' ? `<div class="more-popover" data-stop>
+            <button data-action="refresh-feed">${ico('streak', 16)} Refresh feed</button>
+            <button data-action="toggle-theme">${ico(state.theme === 'dark' ? 'sun' : 'moon', 16)} ${state.theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</button>
+            <button data-action="reels">${ico('play', 16)} Quick Reels</button>
+            <button data-go="settings">${ico('settings', 16)} Language & Region</button>
+          </div>` : ''}
+        </div>
       </div>
+    </header>
+    <div class="cat-bar-wrap">
+      <nav class="h-scroll-tabs" id="cat-scroll-bar">${filterButtons.map(t =>
+        `<button data-home-filter="${esc(t.key)}" class="${t.isAll ? 'cat-all-pill' : ''} ${state.homeFilter === t.key ? 'active' : ''}">${esc(t.label)}</button>`
+      ).join('')}</nav>
+      <button class="cat-scroll-cue" data-action="scroll-cats" aria-label="Scroll categories">${ico('chevron', 16)}</button>
     </div>
-    <div class="h-scroll-tabs">${filterButtons.map(t =>
-      `<button data-home-filter="${t.key}" class="${state.homeFilter === t.key ? 'active' : ''}">${esc(t.label)}</button>`
-    ).join('')}</div>
     <div class="home-content">
-      <div class="news-list">${visible.length ? visible.map(n => newsCard(n, false, true)).join('') : `<p class="empty-state">${esc(tr('noRegionNews'))}</p>`}</div>
+      ${feedTxBanner(visible)}
+      ${visible.length
+        ? `<div class="news-list">${visible.map((n, i) => newsCard(n, false, true, i + 1, visible.length)).join('')}</div>`
+        : `<div class="empty-state"><b>No stories found</b><small>${esc(tr('noRegionNews'))} Try selecting a different category or refreshing.</small></div>`}
     </div>
     ${bottomNav()}`;
   };
 
-  /* 08. Article Detail (No bottom nav per reference) */
+  /* 08. Article Detail Page */
   const articleScreen = () => {
     const n = current();
-    if (!n) return `${topHeader(tr('home'))}<div class="empty-state">${esc(tr('noRegionNews'))}</div>${bottomNav()}`;
+    if (!n) return `${homeScreen()}`;
     const t = txItem(n);
     const isSaved = state.saved.includes(n.id);
     const langObj = LANGS.find(l => l.code === state.language) || LANGS[0];
     const copyDir = t.txRtl ? 'rtl-copy' : 'ltr-copy';
+    const hasPermittedImg = Boolean(n.image && n.imageAuthor && n.imageAuthorUrl);
+    const isGreenCat = ['national', 'india'].includes(String(n.category || '').toLowerCase());
+    const breakdown = parseEditorialSummary(t.title, t.summary);
+    const narrativeParas = breakdown.narrative.split(/\r?\n\s*\r?\n/).filter(Boolean);
+    const keyDetails = [...breakdown.keyDetails];
+    if (n.issuingAuthority && !keyDetails.some(d => d.kind === 'org')) {
+      keyDetails.push({ label: 'Organiser / Authority', value: n.issuingAuthority, kind: 'org' });
+    }
+    const listSources = (n.sources || []).filter(s => s && s.name && s.url);
+    const primaryUrl = n.url || (listSources[0] && listSources[0].url) || '';
+    const pubStr = formatPublishedAt(n.publishedAt);
+    const curatedStr = n.newzzPublishedAt ? formatPublishedAt(n.newzzPublishedAt) : '';
     return `<div class="detail-toolbar">
-      ${btn('back', ico('back', 20), 'icon-btn', 'aria-label="Back"')}
-      ${logo(true, state.theme === 'dark')}
+      <div style="display:flex;align-items:center">
+        ${btn('back', ico('back', 20), 'icon-btn', 'aria-label="Back"')}
+        ${logo(true, state.theme === 'dark')}
+      </div>
       <div class="header-actions">
-        ${btn('notifications', ico('bell', 19), 'icon-btn', 'aria-label="Notifications"')}
         ${btn('save-current', ico('bookmark', 19, isSaved), `icon-btn ${isSaved ? 'active-icon' : ''}`, 'aria-label="Save"')}
-        ${btn('open-sources', ico('listIcon', 19), 'icon-btn', 'aria-label="Sources"')}
+        ${btn('share', ico('share', 19), 'icon-btn', 'aria-label="Share"')}
       </div>
     </div>
-    <div class="article-scroll ${copyDir}">
-      <span class="article-cat-pill">${esc(t.categoryLabel.toUpperCase())}</span>
-      ${state.language !== 'en' ? `<div class="tx-toolbar">
-        <span class="tx-status-pill ${t.txStatus === 'unavailable' ? 'unavailable' : ''}">
-          ${t.txStatus === 'translated' ? `Translated · ${esc(langObj.name)}` : t.txStatus === 'unavailable' ? `Translation unavailable (${esc(langObj.name)})` : `Showing original (${esc(langObj.name)})`}
-        </span>
-        ${t.txStatus === 'translated' || t.showingOriginal ? `<button class="tx-toggle-btn" data-action="toggle-original" data-card-id="${esc(n.id)}">${t.showingOriginal ? `View ${esc(langObj.name)}` : 'Read Original'}</button>` : ''}
-      </div>` : ''}
-      ${t.txStatus === 'unavailable' ? `<div class="tx-fallback-banner">Translation unavailable for ${esc(langObj.name)}. Preserving original source text to protect factual accuracy.</div>` : ''}
+    <article class="article-scroll ${copyDir}">
+      <div class="ec-top-row" style="margin-bottom:8px">
+        <span class="cat-pill ${isGreenCat ? 'green' : ''}">${esc(t.categoryLabel)}</span>
+        <span class="card-date">${esc(formatDateAndAge(n.publishedAt, t.agoLabel))}</span>
+      </div>
       <h1 class="article-title">${esc(t.title)}</h1>
-      <div class="article-meta"><span>${esc(formatPublishedAt(n.publishedAt))}</span>${t.timeLabel ? `<span> | ${esc(t.timeLabel)}</span>` : ''}</div>
-      <div class="article-hero-card">
-        ${n.image ? `<img src="${n.image}" alt="Illustrative image">` : ''}
+      <div class="article-meta">
+        <b>By ${esc(n.source || 'Attributed Publisher')}</b>
+        <span>•</span>
+        <span>Published: ${esc(pubStr)}</span>
+        ${curatedStr ? `<span>•</span><span>Curated: ${esc(curatedStr)}</span>` : ''}
       </div>
-      ${n.image && n.imageAuthor && n.imageAuthorUrl ? `<div class="article-meta" style="margin:6px 0 10px 0;font-size:12px;"><span>${esc(n.imageCaption || 'Illustrative image')} · </span><a href="${esc(n.imageAuthorUrl)}" target="_blank" rel="noopener noreferrer">Photo by ${esc(n.imageAuthor)}</a>${n.imageSourceUrl ? `<span> on </span><a href="${esc(n.imageSourceUrl)}" target="_blank" rel="noopener noreferrer">${esc(n.imageSourceName || 'Unsplash')}</a>` : ''}</div>` : ''}
-      <section class="article-summary">
-        <h3>${esc(tr('summary'))}</h3>
-        <p>${esc(t.summary)}</p>
-      </section>
-      <button class="source-card" data-go="sources">
-        <span class="source-logo">${esc(n.sourceShort)}</span>
-        <span><b>${esc(tr('sourcesCitations'))}</b><small>${esc(tr('readSourcesSub'))}</small></span>
-        ${ico('chevron', 17)}
-      </button>
-      <div class="article-actions">
-        <button data-save="${n.id}">${ico('bookmark', 16, isSaved)} ${esc(isSaved ? tr('saved') : tr('saveLater'))}</button>
-        <button data-action="share">${ico('share', 16)} ${esc(tr('share'))}</button>
+      ${state.language !== 'en' ? (t.txStatus === 'unavailable'
+        ? `<div class="tx-banner">
+            ${ico('globe', 18)}
+            <div class="tx-banner-copy">
+              <b>Original language shown</b>
+              <small>Translation unavailable. You are reading the original English content.</small>
+            </div>
+          </div>`
+        : (t.txStatus === 'translated' || t.showingOriginal)
+        ? `<div class="tx-banner translated">
+            ${ico('globe', 18)}
+            <div class="tx-banner-copy">
+              <b>${t.showingOriginal ? 'Original English shown' : `Translated to ${esc(langObj.name)}`}</b>
+              <small>Experimental translation; quality not validated; original available.</small>
+            </div>
+            <button class="tx-toggle-btn" data-action="toggle-original" data-card-id="${esc(n.id)}">${t.showingOriginal ? 'Show translation' : 'Read original'}</button>
+          </div>`
+        : '') : ''}
+      ${hasPermittedImg ? `<div class="article-hero-card">
+        <img src="${n.image}" alt="" onerror="this.onerror=null;this.parentElement.style.display='none'">
+        <span class="hero-ill-badge">${esc(n.imageCaption || 'Illustrative image')}</span>
       </div>
-    </div>`;
+      <div class="hero-credit"><a href="${esc(n.imageAuthorUrl)}" target="_blank" rel="noopener noreferrer">Photo by ${esc(n.imageAuthor)}</a>${n.imageSourceUrl ? ` • on <a href="${esc(n.imageSourceUrl)}" target="_blank" rel="noopener noreferrer">${esc(n.imageSourceName || 'Unsplash')}</a>` : ''}</div>` : ''}
+      <div class="editorial-sec-head"><i></i><h3>${esc(tr('summary'))}</h3></div>
+      <div class="article-summary">
+        ${narrativeParas.length ? narrativeParas.map(p => `<p>${esc(p)}</p>`).join('') : `<p>${esc(t.summary || tr('summaryFallback'))}</p>`}
+      </div>
+      ${verificationNoticeHtml(n, false)}
+      ${keyDetails.length ? `<div class="editorial-sec-head"><i></i><h3>Key Details</h3></div>
+      <div class="key-details-grid">
+        ${keyDetails.map(d => `<div class="kd-item">${ico(d.kind === 'date' ? 'clock' : d.kind === 'org' ? 'shield' : 'prefs', 16)}<div><small>${esc(d.label)}</small><span>${esc(d.value)}</span></div></div>`).join('')}
+      </div>` : ''}
+      ${t.why ? `<div class="editorial-sec-head"><i></i><h3>${esc(tr('whyMatters'))}</h3></div>
+      <div class="why-box">${esc(t.why)}</div>` : ''}
+      <div class="detail-cta-stack">
+        <button class="report-cta-btn" data-action="report">${ico('streak', 17)} Report Issue</button>
+        ${primaryUrl ? `<a class="open-orig-btn" href="${esc(primaryUrl)}" target="_blank" rel="noopener noreferrer">Open Original Article ${ico('external', 16)}</a>` : ''}
+      </div>
+      <div class="editorial-sec-head"><i></i><h3>${esc(tr('sourcesCitations'))}</h3></div>
+      <div>${listSources.length ? listSources.map((s, i) =>
+        `<a class="citation-row" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">
+          <span class="publisher-avatar ${sourceBadgeClass(s.name)}">${esc(s.name.slice(0, 2).toUpperCase())}</span>
+          <span><b>${esc(s.name)}</b><small>${esc(s.provenance_status || (i === 0 ? 'Direct Source' : 'Additional reporting'))}</small></span>
+          ${ico('external', 17)}
+        </a>`
+      ).join('') : `<p class="muted" style="font-size:12.5px">Original publisher links are unavailable.</p>`}</div>
+    </article>`;
   };
 
   /* 09. Sources & Citations (No bottom nav per reference) */
@@ -2692,13 +3203,13 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
         </button>`
       ).join('');
     }
-    return results.map(n => newsCard(n, true, true)).join('');
+    return results.map((n, i) => newsCard(n, true, true, i + 1, results.length)).join('');
   };
 
   const searchScreen = () => `<div class="top-bar">
       ${btn('back', ico('back', 21), 'icon-btn', 'aria-label="Back"')}
       <h1 class="top-bar-title">${esc(tr('search'))}</h1>
-      ${btn('notifications', ico('bell', 20), 'icon-btn', 'aria-label="Notifications"')}
+      <button class="icon-btn" data-go="settings" aria-label="Filters & Preferences">${ico('prefs', 19)}</button>
     </div>
     <div class="search-page">
       <div class="search-input-wrap">
@@ -2725,7 +3236,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
       : state.savedFilter === 'Reels'
       ? savedAll.filter(n => n.format === 'reel')
       : savedAll;
-    return `${topHeader(tr('saved'), btn('notifications', ico('bell', 20), 'icon-btn', 'aria-label="Notifications"'))}
+    return `${topHeader(tr('saved'))}
       <div class="saved-pills">
         ${['All', 'Articles', 'Reels'].map(t =>
           `<button data-saved-filter="${t}" class="${state.savedFilter === t ? 'active' : ''}">${esc(t === 'All' ? tr('all') : t === 'Articles' ? tr('articles') : tr('reels'))}</button>`
@@ -2733,7 +3244,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
       </div>
       <div class="saved-page">
         ${data.length
-          ? `<div class="news-list">${data.map(n => newsCard(n, true, true)).join('')}</div>`
+          ? `<div class="news-list">${data.map((n, i) => newsCard(n, true, true, i + 1, data.length)).join('')}</div>`
           : `<div class="empty-state">${ico('bookmark', 32)}<b>${esc(tr('noSaved'))}</b><small>${esc(tr('savedHint'))}</small><button class="secondary-btn" data-go="home">${esc(tr('exploreTop'))}</button></div>`
         }
       </div>
@@ -2973,6 +3484,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   root.addEventListener('click', async e => {
     const stop = e.target.closest('[data-stop]');
     if (stop && !e.target.closest('button, input')) return;
+    if (state.modal === 'more' && !e.target.closest('.more-menu-wrap')) { state.modal = ''; render(); return; }
 
     const save = e.target.closest('[data-save]');
     if (save) { e.stopPropagation(); saveNews(save.dataset.save); return; }
@@ -3065,6 +3577,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
         } else if (state.screen === 'article' && state.prevScreen === 'reels') go('reels');
         else go('home');
       }
+      else if (a === 'toggle-more') { state.modal = state.modal === 'more' ? '' : 'more'; render(); }
+      else if (a === 'refresh-feed') { state.modal = ''; hydrateLiveFeed(); toast('Refreshing feed...'); }
+      else if (a === 'scroll-cats') {
+        const bar = document.getElementById('cat-scroll-bar');
+        if (bar) bar.scrollBy({ left: 160, behavior: 'smooth' });
+      }
       else if (a === 'search') go('search');
       else if (a === 'notifications') go('notifications');
       else if (a === 'reels') openReel(0);
@@ -3082,8 +3600,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
       else if (a === 'next-reel') stepReel(1);
       else if (a === 'prev-reel') stepReel(-1);
       else if (a === 'share') {
-        const t = txItem(current());
-        const text = `${t.title} — NEWZZ`;
+        const cur = current();
+        const t = txItem(cur);
+        const text = `${t.title}${cur && cur.url ? `\n${cur.url}` : ''} — NEWZZ`;
         try { await navigator.clipboard.writeText(text); toast(tr('copiedToast')); } catch { toast(tr('shareToast')); }
       }
       else if (a === 'save-current') saveNews(state.activeId);
@@ -3100,7 +3619,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
         if (e.target.closest('.bottom-sheet') && !e.target.closest('button[data-action="close-settings"]')) return;
         state.regionQuery = ''; state.settingsSub = ''; render();
       }
-      else if (a === 'toggle-theme') { state.theme = state.theme === 'dark' ? 'light' : 'dark'; persist(); render(); }
+      else if (a === 'toggle-theme') { state.theme = state.theme === 'dark' ? 'light' : 'dark'; state.modal = ''; persist(); render(); }
       else if (a === 'clear-query') { state.query = ''; render(); document.getElementById('news-query')?.focus(); }
       else if (a === 'clear-region-query') { state.regionQuery = ''; render(); document.getElementById('region-query')?.focus(); }
       else if (a === 'go-settings') go('settings');
@@ -3155,11 +3674,11 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
-    const isLocalHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
     const langParam = state.language && state.language !== 'en' ? `&lang=${encodeURIComponent(state.language)}` : '';
-    const endpoints = isLocalHost
-      ? [`/feed?limit=25${langParam}`]
-      : [`/api/feed?limit=25${langParam}`];
+    const endpoints = [
+      `/feed?limit=50${langParam}`,
+      `/api/feed?limit=50${langParam}`
+    ];
     for (const ep of endpoints) {
       try {
         const res = await fetch(ep, { cache: 'no-store' });
@@ -3215,7 +3734,13 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
             url: it.canonical_url || it.url || '',
             sources: Array.isArray(it.sources) ? it.sources : [],
             verificationType: it.verification_type || 'unverified',
-            verifiedStatus: it.verified_status || 'unverified'
+            verifiedStatus: it.verified_status || 'unverified',
+            issuingAuthority: it.issuing_authority || '',
+            corroborationCount: Number(it.corroboration_count || 0),
+            isSingleSource: Boolean(it.is_single_source),
+            newzzPublishedAt: it.newzz_published_at || '',
+            importanceLevel: it.importance_level || '',
+            applicablePeriod: it.applicable_period || ''
           });
           addedIds.push(cardId);
           added++;

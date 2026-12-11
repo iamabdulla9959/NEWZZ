@@ -80,8 +80,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Tap the AppBar refresh button
-    await tester.tap(find.byTooltip('Refresh published feed'));
+    // Open More options menu and tap Refresh feed
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Refresh feed'));
     await tester.pumpAndSettle();
 
     verify(mockDio.get('/feed', queryParameters: anyNamed('queryParameters'))).called(2);

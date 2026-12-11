@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
-import '../models/card.dart';
 import '../core/utils/text_sanitizer.dart';
+import '../models/card.dart';
+import 'editorial_components.dart';
 
 class NewsCard extends StatelessWidget {
   final CardOut card;
@@ -9,6 +10,10 @@ class NewsCard extends StatelessWidget {
   final bool isBookmarked;
   final VoidCallback? onToggleBookmark;
   final bool showOriginal;
+  final VoidCallback? onToggleOriginal;
+  final int? storyIndex;
+  final int? storyTotal;
+  final String? activeLanguageCode;
 
   const NewsCard({
     super.key,
@@ -17,233 +22,375 @@ class NewsCard extends StatelessWidget {
     this.isBookmarked = false,
     this.onToggleBookmark,
     this.showOriginal = false,
+    this.onToggleOriginal,
+    this.storyIndex,
+    this.storyTotal,
+    this.activeLanguageCode,
   });
-
-  String _getTimeAgo(DateTime? date) {
-    if (date == null) return 'Date unavailable';
-    final diff = DateTime.now().difference(date);
-    if (diff.inSeconds < 0) {
-      return 'Date unverified';
-    } else if (diff.inMinutes < 60) {
-      return '${diff.inMinutes}m ago';
-    } else if (diff.inHours < 24) {
-      return '${diff.inHours}h ago';
-    } else {
-      return '${diff.inDays}d ago';
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final hasPermittedImage = card.imageUrl != null &&
+        card.imageUrl!.isNotEmpty &&
+        card.imageAuthor != null &&
+        card.imageAuthorUrl != null;
+
+    final effectiveHeadline = card.effectiveHeadline(forceOriginal: showOriginal);
+    final effectiveSummary = TextSanitizer.cleanCardSnippet(
+      effectiveHeadline,
+      card.effectiveSummary(forceOriginal: showOriginal),
+    );
+
+    final isRtl = !showOriginal && card.hasTranslation && card.rtl;
+    final effectiveLang = card.translationLanguage ?? activeLanguageCode ?? 'en';
+    final showUnavailableNotice =
+        card.translationStatus == 'unavailable' && effectiveLang != 'en';
 
     return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
       elevation: 0,
       color: theme.cardColor,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(
-          color: theme.colorScheme.outline,
-          width: 1,
-        ),
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: theme.colorScheme.outline, width: 1),
       ),
       clipBehavior: Clip.antiAlias,
-      child: IntrinsicHeight(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(width: 4, color: theme.colorScheme.primary),
-            Expanded(
-              child: InkWell(
-                onTap: onTap,
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // 1. Category pill + optional state badge & readable timestamp
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.primary.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(4),
+                  Expanded(
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        CategoryPill(
+                          label: card.category,
+                          greenTint: card.category.toLowerCase() == 'national' ||
+                              card.category.toLowerCase() == 'india',
                         ),
-                        child: Text(
-                          card.category.toUpperCase(),
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                            color: theme.colorScheme.primary,
-                          ),
-                        ),
-                      ),
-                      if (card.state != null) ...[
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.secondary.withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            card.state!.toUpperCase(),
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              color: theme.colorScheme.secondary,
+                        if (card.state != null && card.state!.trim().isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? const Color(0xFF232733)
+                                  : const Color(0xFFF3F4F6),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              card.state!.trim(),
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: isDark
+                                    ? const Color(0xFFD1D5DB)
+                                    : const Color(0xFF374151),
+                              ),
                             ),
                           ),
-                        ),
-                      ]
-                    ],
-                  ),
-                  Row(
-                    children: [
-                      if (onToggleBookmark != null)
-                        IconButton(
-                          icon: Icon(
-                            isBookmarked ? Icons.bookmark : Icons.bookmark_border,
-                            size: 18,
-                            color: isBookmarked ? theme.colorScheme.primary : Colors.grey,
-                          ),
-                          tooltip: isBookmarked ? 'Remove bookmark' : 'Bookmark story',
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
-                          onPressed: onToggleBookmark,
-                        ),
-                      if (card.importanceScore >= 70) ...[
-                        const SizedBox(width: 4),
-                        Icon(Icons.local_fire_department, color: theme.colorScheme.primary, size: 16),
                       ],
-                      const SizedBox(width: 4),
-                      Text(
-                        _getTimeAgo(card.publishedAt),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: isDark ? const Color(0xFF9CA3AF) : const Color(0xFF6B7280),
-                        ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      TextSanitizer.formatDateAndAge(card.publishedAt),
+                      textAlign: TextAlign.right,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontSize: 11.5,
+                        color: isDark
+                            ? const Color(0xFF9CA3AF)
+                            : const Color(0xFF6B7280),
                       ),
-                    ],
+                    ),
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
-              if (card.imageUrl != null &&
-                  card.imageUrl!.isNotEmpty &&
-                  card.imageAuthor != null &&
-                  card.imageAuthorUrl != null) ...[
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: Image.network(
-                    card.imageUrl!,
-                    height: 150,
-                    width: double.infinity,
-                    fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      card.imageCaption ?? 'Illustrative image',
-                      style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w600),
-                    ),
-                    const Text('•', style: TextStyle(fontSize: 11)),
-                    InkWell(
-                      onTap: () => launchUrl(Uri.parse(card.imageAuthorUrl!), mode: LaunchMode.externalApplication),
-                      child: Text(
-                        'Photo by ${card.imageAuthor}',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: theme.colorScheme.primary,
-                          decoration: TextDecoration.underline,
-                        ),
-                      ),
-                    ),
-                    if (card.imageSourceUrl != null)
-                      InkWell(
-                        onTap: () => launchUrl(Uri.parse(card.imageSourceUrl!), mode: LaunchMode.externalApplication),
-                        child: Text(
-                          'on ${card.imageSourceName ?? 'Unsplash'}',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: theme.colorScheme.primary,
-                            decoration: TextDecoration.underline,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-              ],
+              const SizedBox(height: 10),
+
+              // 2. Headline + scannable snippet (+ permitted attributed thumbnail if present)
               Directionality(
-                textDirection: (!showOriginal && card.hasTranslation && card.rtl)
-                    ? TextDirection.rtl
-                    : TextDirection.ltr,
-                child: Column(
+                textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
+                child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      card.effectiveHeadline(forceOriginal: showOriginal),
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                        height: 1.3,
-                        color: isDark ? Colors.white : const Color(0xFF111111),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            effectiveHeadline,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontSize: 17.5,
+                              fontWeight: FontWeight.w800,
+                              height: 1.28,
+                              color: isDark
+                                  ? Colors.white
+                                  : const Color(0xFF111827),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            effectiveSummary,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontSize: 13.5,
+                              height: 1.42,
+                              color: isDark
+                                  ? const Color(0xFFCBD5E1)
+                                  : const Color(0xFF4B5563),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      TextSanitizer.cleanSummary(
-                        card.effectiveHeadline(forceOriginal: showOriginal),
-                        card.effectiveSummary(forceOriginal: showOriginal),
+                    if (hasPermittedImage) ...[
+                      const SizedBox(width: 12),
+                      SizedBox(
+                        width: 104,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Stack(
+                              children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: Image.network(
+                                    card.imageUrl!,
+                                    width: 104,
+                                    height: 86,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (context, error, stackTrace) =>
+                                        const SizedBox.shrink(),
+                                  ),
+                                ),
+                                Positioned(
+                                  left: 4,
+                                  right: 4,
+                                  bottom: 4,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 5,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withValues(alpha: 0.72),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      card.imageCaption ?? 'Illustrative image',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            InkWell(
+                              onTap: () => launchUrl(
+                                Uri.parse(card.imageAuthorUrl!),
+                                mode: LaunchMode.externalApplication,
+                              ),
+                              child: Text(
+                                'Photo by ${card.imageAuthor}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontSize: 10,
+                                  color: theme.colorScheme.primary,
+                                  decoration: TextDecoration.underline,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF4B5563),
-                        height: 1.45,
-                      ),
-                    ),
+                    ],
                   ],
                 ),
               ),
-              if (card.translationStatus == 'unavailable' && (card.translationLanguage ?? 'en') != 'en') ...[
-                const SizedBox(height: 6),
-                Text(
-                  'Translation unavailable — showing original English',
-                  style: theme.textTheme.labelSmall?.copyWith(color: Colors.amber.shade700),
+
+              if (showUnavailableNotice) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? const Color(0xFF2B2312)
+                        : const Color(0xFFFFF8E1),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: isDark
+                          ? const Color(0xFF57441A)
+                          : const Color(0xFFFDE68A),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.translate,
+                        size: 14,
+                        color: isDark
+                            ? const Color(0xFFFDE68A)
+                            : const Color(0xFF92400E),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Original language shown — Translation unavailable',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: isDark
+                                ? const Color(0xFFFDE68A)
+                                : const Color(0xFF92400E),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
-              const SizedBox(height: 16),
+
+              const SizedBox(height: 10),
+
+              // 3. Honest Verification / Source Classification Panel
+              VerificationNoticePanel(card: card, compact: true),
+              const SizedBox(height: 10),
+
+              // 4. Publisher Attribution + Bookmark + Story Counter
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
+                  Icon(
+                    Icons.public,
+                    size: 15,
+                    color: isDark
+                        ? const Color(0xFF9CA3AF)
+                        : const Color(0xFF6B7280),
+                  ),
+                  const SizedBox(width: 6),
                   Expanded(
                     child: Text(
                       _getSourcesText(),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: isDark ? const Color(0xFF9CA3AF) : const Color(0xFF6B7280),
-                        fontWeight: FontWeight.w500,
-                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: isDark
+                            ? const Color(0xFFD1D5DB)
+                            : const Color(0xFF374151),
+                      ),
                     ),
                   ),
-                  _buildVerificationBadge(theme),
+                  if (onToggleBookmark != null)
+                    IconButton(
+                      icon: Icon(
+                        isBookmarked ? Icons.bookmark : Icons.bookmark_border,
+                        size: 20,
+                        color: isBookmarked
+                            ? theme.colorScheme.primary
+                            : (isDark
+                                ? const Color(0xFF9CA3AF)
+                                : const Color(0xFF6B7280)),
+                      ),
+                      tooltip:
+                          isBookmarked ? 'Remove bookmark' : 'Bookmark story',
+                      padding: const EdgeInsets.all(4),
+                      constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                      onPressed: onToggleBookmark,
+                    ),
+                  if (storyIndex != null && storyTotal != null) ...[
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        'Story $storyIndex of $storyTotal',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontSize: 11.5,
+                          color: isDark
+                              ? const Color(0xFF9CA3AF)
+                              : const Color(0xFF6B7280),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(
+                      Icons.chevron_right,
+                      size: 16,
+                      color: isDark
+                          ? const Color(0xFF9CA3AF)
+                          : const Color(0xFF6B7280),
+                    ),
+                  ],
                 ],
               ),
-                    ],
+              const SizedBox(height: 10),
+
+              // 5. Primary CTA to open full article briefing
+              SizedBox(
+                width: double.infinity,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 40),
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: theme.colorScheme.primary,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                    onPressed: onTap,
+                    child: const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            'Read Full Story',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        SizedBox(width: 6),
+                        Icon(Icons.arrow_forward, size: 16),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -253,50 +400,5 @@ class NewsCard extends StatelessWidget {
     if (card.sources.isEmpty) return 'Unknown source';
     if (card.sources.length == 1) return card.sources.first.name;
     return '${card.sources.first.name} +${card.sources.length - 1} more';
-  }
-
-  Widget _buildVerificationBadge(ThemeData theme) {
-    Color badgeColor = Colors.grey;
-    IconData icon = Icons.help_outline;
-    String label = 'Unverified';
-
-    final vType = card.verificationType?.toLowerCase() ?? '';
-
-    if (vType == 'official_source') {
-      badgeColor = Colors.blue;
-      icon = Icons.account_balance;
-      label = 'Official Source';
-    } else if (vType == 'conflicting_reports') {
-      badgeColor = Colors.red;
-      icon = Icons.warning;
-      label = 'Conflicting Reports';
-    } else if ((vType == 'cross_verified' || vType == 'independently_corroborated' || vType == 'multi_source') && !card.isSingleSource) {
-      badgeColor = Colors.green;
-      icon = Icons.check_circle;
-      label = 'Corroborated';
-    } else if (vType == 'single_source' || card.isSingleSource) {
-      badgeColor = Colors.amber;
-      icon = Icons.info_outline;
-      label = 'Single Source';
-    } else if (card.verifiedStatus == 'published') {
-      badgeColor = Colors.amber;
-      icon = Icons.info_outline;
-      label = 'Single Source';
-    }
-
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 14, color: badgeColor),
-        const SizedBox(width: 4),
-        Text(
-          label,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: badgeColor,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-      ],
-    );
   }
 }

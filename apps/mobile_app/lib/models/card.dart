@@ -17,6 +17,8 @@ class CardOut {
   final double objectiveScore;
   final int priorityScore;
   final double importanceScore;
+  final String importanceLevel;
+  final String importanceExplanation;
   final double urgencyScore;
   final double freshnessScore;
   final double verificationScore;
@@ -61,6 +63,8 @@ class CardOut {
     required this.objectiveScore,
     required this.priorityScore,
     required this.importanceScore,
+    this.importanceLevel = 'Low',
+    this.importanceExplanation = '',
     required this.urgencyScore,
     required this.freshnessScore,
     required this.verificationScore,
@@ -183,6 +187,8 @@ class CardOut {
       objectiveScore: (json['objective_score'] as num?)?.toDouble() ?? 0.0,
       priorityScore: json['priority_score'] as int? ?? 5,
       importanceScore: (json['importance_score'] as num?)?.toDouble() ?? 0.0,
+      importanceLevel: json['importance_level']?.toString() ?? 'Low',
+      importanceExplanation: json['importance_explanation']?.toString() ?? '',
       urgencyScore: (json['urgency_score'] as num?)?.toDouble() ?? 0.0,
       freshnessScore: (json['freshness_score'] as num?)?.toDouble() ?? 0.0,
       verificationScore: (json['verification_score'] as num?)?.toDouble() ?? 0.0,
@@ -236,6 +242,8 @@ class CardOut {
       'objective_score': objectiveScore,
       'priority_score': priorityScore,
       'importance_score': importanceScore,
+      'importance_level': importanceLevel,
+      'importance_explanation': importanceExplanation,
       'urgency_score': urgencyScore,
       'freshness_score': freshnessScore,
       'verification_score': verificationScore,

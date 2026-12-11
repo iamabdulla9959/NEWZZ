@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../api/news_service.dart';
+import '../core/constants/supported_languages.dart';
 import '../core/storage/bookmarks_store.dart';
 import '../core/utils/text_sanitizer.dart';
 import '../models/card.dart';
 import '../models/card_source.dart';
+import '../widgets/editorial_components.dart';
 
 class StoryDetailScreen extends StatefulWidget {
   final CardOut card;
@@ -22,6 +25,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   late CardOut _card = widget.card;
   bool _isBookmarked = false;
   bool _showOriginal = false;
+  String _preferredLanguage = 'en';
 
   @override
   void initState() {
@@ -33,9 +37,15 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   Future<void> _ensureTranslation() async {
     final prefs = await SharedPreferences.getInstance();
     final targetLang = prefs.getString('preferred_language') ?? 'en';
+    if (mounted && targetLang != _preferredLanguage) {
+      setState(() => _preferredLanguage = targetLang);
+    }
     if (targetLang == 'en') return;
     if (_card.hasTranslation && _card.translationLanguage == targetLang) return;
-    if (_card.translationStatus == 'unavailable' && _card.translationLanguage == targetLang) return;
+    if (_card.translationStatus == 'unavailable' &&
+        _card.translationLanguage == targetLang) {
+      return;
+    }
 
     try {
       final payload = await _newsService.translateCard(
@@ -69,11 +79,37 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     );
   }
 
+  Future<void> _shareStory() async {
+    final primaryUrl = _primarySourceUrl();
+    final shareText = primaryUrl != null
+        ? '${_card.effectiveHeadline(forceOriginal: _showOriginal)}\n$primaryUrl'
+        : _card.effectiveHeadline(forceOriginal: _showOriginal);
+    await Clipboard.setData(ClipboardData(text: shareText));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Story link copied to clipboard'),
+        duration: Duration(seconds: 2),
+      ),
+    );
+  }
+
+  String? _primarySourceUrl() {
+    for (final s in _card.sources) {
+      final u = s.url.trim();
+      if (u.startsWith('http://') || u.startsWith('https://')) {
+        return u;
+      }
+    }
+    return null;
+  }
+
   Future<void> _launchUrl(BuildContext context, String url) async {
     if (url.trim().isEmpty) return;
     try {
       final uri = Uri.parse(url.trim());
-      final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      final launched =
+          await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!launched) {
         await launchUrl(uri, mode: LaunchMode.platformDefault);
       }
@@ -124,34 +160,36 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
               TextField(
                 controller: detailsController,
                 maxLines: 3,
-                maxLength: 400,
                 decoration: const InputDecoration(
-                  labelText: 'Optional details',
+                  labelText: 'Additional details (optional)',
                   border: OutlineInputBorder(),
                 ),
               ),
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Submit Report')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Submit Report'),
+            ),
           ],
         ),
       ),
     );
 
-    final details = detailsController.text.trim();
-    detailsController.dispose();
     if (confirmed != true) return;
-
     try {
       final prefs = await SharedPreferences.getInstance();
-      final deviceId = prefs.getString('device_id');
+      final devId = prefs.getString('device_id');
       await _newsService.submitCardReport(
-        cardId: widget.card.id,
+        cardId: _card.id,
         reason: selectedReason,
-        details: details,
-        deviceId: deviceId,
+        details: detailsController.text.trim(),
+        deviceId: devId,
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -167,17 +205,97 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     }
   }
 
+  Widget _sectionHeading(BuildContext context, String title) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        Container(
+          width: 3.5,
+          height: 20,
+          decoration: BoxDecoration(
+            color: theme.colorScheme.primary,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            title,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  List<KeyDetailItem> _buildReliableKeyDetails(
+    CardOut card,
+    List<KeyDetailItem> parsedDetails,
+  ) {
+    final items = <KeyDetailItem>[...parsedDetails];
+    final hasOrg = items.any((d) => d.kind == 'org');
+    if (!hasOrg && (card.issuingAuthority?.trim().isNotEmpty ?? false)) {
+      items.add(
+        KeyDetailItem(
+          label: 'Organiser / Authority',
+          value: card.issuingAuthority!.trim(),
+          kind: 'org',
+        ),
+      );
+    }
+    if ((card.applicablePeriod?.trim().isNotEmpty ?? false) &&
+        !items.any((d) => d.label.toLowerCase().contains('period'))) {
+      items.add(
+        KeyDetailItem(
+          label: 'Applicable Period',
+          value: card.applicablePeriod!.trim(),
+          kind: 'date',
+        ),
+      );
+    }
+    final locationParts = [
+      if (card.district != null && card.district!.trim().isNotEmpty)
+        card.district!.trim(),
+      if (card.state != null && card.state!.trim().isNotEmpty)
+        card.state!.trim(),
+    ];
+    if (locationParts.isNotEmpty &&
+        !items.any((d) => d.label.toLowerCase().contains('where'))) {
+      items.add(
+        KeyDetailItem(
+          label: 'Location',
+          value: locationParts.join(', '),
+          kind: 'date',
+        ),
+      );
+    }
+    return items;
+  }
+
   @override
   Widget build(BuildContext context) {
     final card = _card;
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final isRtl = !_showOriginal && card.hasTranslation && card.rtl;
+
     final headlineText = card.effectiveHeadline(forceOriginal: _showOriginal);
-    final summaryText = TextSanitizer.cleanSummary(
-      headlineText,
-      card.effectiveSummary(forceOriginal: _showOriginal),
-    );
-    final whyText = card.effectiveWhy(forceOriginal: _showOriginal);
+    final rawSummary = card.effectiveSummary(forceOriginal: _showOriginal);
+    final breakdown = TextSanitizer.parseEditorialSummary(headlineText, rawSummary);
+    final keyDetails = _buildReliableKeyDetails(card, breakdown.keyDetails);
+    final whyText = card.effectiveWhy(forceOriginal: _showOriginal).trim();
+    final primaryUrl = _primarySourceUrl();
+    final primarySourceName =
+        card.sources.isNotEmpty ? card.sources.first.name : 'Attributed Publisher';
+
+    final effectiveLangCode = card.translationLanguage ?? _preferredLanguage;
+    final langOpt = SupportedLanguages.byCode(effectiveLangCode);
+    final langDisplayName = langOpt?.name ?? effectiveLangCode.toUpperCase();
+    final showUnavailableBanner =
+        card.translationStatus == 'unavailable' && effectiveLangCode != 'en';
 
     return Scaffold(
       appBar: AppBar(
@@ -187,8 +305,6 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
           fit: BoxFit.contain,
         ),
         centerTitle: true,
-        backgroundColor: theme.scaffoldBackgroundColor,
-        elevation: 0,
         actions: [
           IconButton(
             icon: Icon(_isBookmarked ? Icons.bookmark : Icons.bookmark_border),
@@ -196,98 +312,155 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
             onPressed: _toggleBookmark,
           ),
           IconButton(
-            icon: const Icon(Icons.flag_outlined),
-            tooltip: 'Report Issue',
-            onPressed: _showReportDialog,
+            icon: const Icon(Icons.share_outlined),
+            tooltip: 'Share story',
+            onPressed: _shareStory,
           ),
         ],
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
+            // B. Category + Date/Age row
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.primary.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
+                CategoryPill(
+                  label: card.category,
+                  greenTint: card.category.toLowerCase() == 'national' ||
+                      card.category.toLowerCase() == 'india',
+                ),
+                const SizedBox(width: 8),
+                Expanded(
                   child: Text(
-                    card.category.toUpperCase(),
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: theme.colorScheme.primary,
-                    ),
+                    TextSanitizer.formatDateAndAge(card.publishedAt),
+                    textAlign: TextAlign.right,
+                    style: theme.textTheme.bodySmall?.copyWith(fontSize: 12),
                   ),
                 ),
-                if (card.state != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.secondary.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      card.state!.toUpperCase(),
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: theme.colorScheme.secondary,
-                      ),
-                    ),
-                  ),
-                if (card.hasTranslation)
-                  ActionChip(
-                    label: Text(_showOriginal ? 'Show Translation' : 'Show Original'),
-                    onPressed: () => setState(() => _showOriginal = !_showOriginal),
-                  ),
               ],
             ),
-            if (card.translationStatus == 'unavailable' &&
-                (card.translationLanguage ?? 'en') != 'en') ...[
-              const SizedBox(height: 10),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Colors.amber.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Text(
-                  'Translation unavailable — showing preserved original English.',
-                  style: TextStyle(fontSize: 12),
-                ),
+            const SizedBox(height: 12),
+
+            // Article Headline + Metadata
+            Directionality(
+              textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    headlineText,
+                    style: theme.textTheme.headlineSmall?.copyWith(
+                      fontSize: 22.5,
+                      fontWeight: FontWeight.w800,
+                      height: 1.24,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        'By $primarySourceName',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                      const Text('•', style: TextStyle(fontSize: 12)),
+                      Text(
+                        card.publishedAt != null
+                            ? 'Published: ${TextSanitizer.formatReadableDate(card.publishedAt)}'
+                            : 'Published: Date unavailable',
+                        style: theme.textTheme.bodySmall?.copyWith(fontSize: 12.5),
+                      ),
+                      if (card.newzzPublishedAt != null) ...[
+                        const Text('•', style: TextStyle(fontSize: 12)),
+                        Text(
+                          'Curated: ${TextSanitizer.formatReadableDate(card.newzzPublishedAt)}',
+                          style: theme.textTheme.bodySmall?.copyWith(fontSize: 12),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+
+            // C. Consistent Translation Status Notice
+            if (showUnavailableBanner) ...[
+              const SizedBox(height: 14),
+              TranslationNoticeBanner(
+                title: 'Original language shown',
+                subtitle:
+                    'Translation unavailable. You are reading the original English content.',
+                isUnavailable: true,
+              ),
+            ] else if (card.hasTranslation) ...[
+              const SizedBox(height: 14),
+              TranslationNoticeBanner(
+                title: _showOriginal
+                    ? 'Original English shown'
+                    : 'Translated to $langDisplayName',
+                subtitle: _showOriginal
+                    ? 'Switch back to view the translated briefing.'
+                    : 'Unvalidated automated translation — original English preserved.',
+                isUnavailable: false,
+                toggleLabel: _showOriginal ? 'Show Translation' : 'Show Original',
+                onToggleOriginal: () =>
+                    setState(() => _showOriginal = !_showOriginal),
               ),
             ],
+
+            // Optional Permitted Illustrative Image Only
             if (card.imageUrl != null &&
                 card.imageUrl!.isNotEmpty &&
                 card.imageAuthor != null &&
                 card.imageAuthorUrl != null) ...[
-              const SizedBox(height: 14),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: Image.network(
-                  card.imageUrl!,
-                  height: 200,
-                  width: double.infinity,
-                  fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
-                ),
+              const SizedBox(height: 16),
+              Stack(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.network(
+                      card.imageUrl!,
+                      height: 205,
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, error, stackTrace) =>
+                          const SizedBox.shrink(),
+                    ),
+                  ),
+                  Positioned(
+                    right: 10,
+                    bottom: 10,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        card.imageCaption ?? 'Illustrative image',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 6),
               Wrap(
                 spacing: 6,
+                runSpacing: 2,
                 children: [
-                  Text(
-                    card.imageCaption ?? 'Illustrative image',
-                    style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
-                  ),
-                  const Text('•'),
                   InkWell(
                     onTap: () => _launchUrl(context, card.imageAuthorUrl!),
                     child: Text(
@@ -312,149 +485,166 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
                 ],
               ),
             ],
-            const SizedBox(height: 16),
+
+            const SizedBox(height: 20),
+
+            // E. Natural Readable Editorial Summary
             Directionality(
-              textDirection: (!_showOriginal && card.hasTranslation && card.rtl)
-                  ? TextDirection.rtl
-                  : TextDirection.ltr,
+              textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  _sectionHeading(context, 'Summary'),
+                  const SizedBox(height: 10),
                   Text(
-                    headlineText,
-                    style: theme.textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
-                      height: 1.3,
-                      color: isDark ? Colors.white : const Color(0xFF111111),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.access_time, size: 16, color: isDark ? const Color(0xFF9CA3AF) : const Color(0xFF6B7280)),
-                          const SizedBox(width: 4),
-                          Text(
-                            card.publishedAt != null
-                                ? 'Source: ${card.publishedAt!.toLocal().toString().split('.')[0]}'
-                                : 'Date unavailable',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: isDark ? const Color(0xFF9CA3AF) : const Color(0xFF6B7280),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (card.impactEvidence?['latest_independent_report_at'] != null)
-                        Text(
-                          'Updated: ${card.impactEvidence!['latest_independent_report_at'].toString().split('.')[0].replaceAll('T', ' ')}',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: isDark ? const Color(0xFF9CA3AF) : const Color(0xFF6B7280),
-                          ),
-                        ),
-                      if (card.newzzPublishedAt != null)
-                        Text(
-                          'Curated: ${card.newzzPublishedAt!.toLocal().toString().split('.')[0]}',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: isDark ? const Color(0xFF9CA3AF) : const Color(0xFF6B7280),
-                          ),
-                        ),
-                    ],
-                  ),
-                  if (card.verificationType == 'official_source') ...[
-                    const SizedBox(height: 16),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: Colors.blue.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: Colors.blue.withValues(alpha: 0.3)),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Official Source Notice — ${card.issuingAuthority ?? (card.sources.isNotEmpty ? card.sources.first.name : 'Official Institution')}',
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                          ),
-                          const SizedBox(height: 4),
-                          const Text(
-                            'Published directly by the issuing institution (not independent journalistic corroboration).',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                          if (card.applicablePeriod != null && card.applicablePeriod!.isNotEmpty) ...[
-                            const SizedBox(height: 4),
-                            Text('Applicable period: ${card.applicablePeriod}', style: const TextStyle(fontSize: 12)),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 24),
-                  Text(
-                    'Summary',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                      color: theme.colorScheme.primary,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    summaryText,
+                    breakdown.narrative,
                     style: theme.textTheme.bodyLarge?.copyWith(
-                      height: 1.6,
-                      color: isDark ? const Color(0xFFE2E8F0) : const Color(0xFF2D3748),
+                      fontSize: 15.5,
+                      height: 1.62,
                     ),
                   ),
-                  if (whyText.isNotEmpty) ...[
-                    const SizedBox(height: 24),
-                    Text(
-                      'Why It Matters',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                        color: theme.colorScheme.primary,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF181A20) : const Color(0xFFF8F9FA),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: theme.colorScheme.outline),
-                      ),
-                      child: Text(
-                        whyText,
-                        style: TextStyle(
-                          height: 1.5,
-                          fontStyle: FontStyle.italic,
-                          color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF374151),
-                        ),
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ),
-            const SizedBox(height: 24),
-            OutlinedButton.icon(
-              icon: const Icon(Icons.flag_outlined, size: 18),
-              label: const Text('Report Inaccuracy or Translation Issue'),
-              onPressed: _showReportDialog,
+
+            const SizedBox(height: 18),
+
+            // D. Honest Dynamic Verification / Source Notice
+            VerificationNoticePanel(card: card, compact: false),
+
+            // F. Key Details (only when reliable backend fields exist)
+            if (keyDetails.isNotEmpty) ...[
+              const SizedBox(height: 22),
+              _sectionHeading(context, 'Key Details'),
+              const SizedBox(height: 12),
+              KeyDetailsGrid(items: keyDetails),
+            ],
+
+            // G. Compact Why It Matters
+            if (whyText.isNotEmpty) ...[
+              const SizedBox(height: 22),
+              _sectionHeading(context, 'Why It Matters'),
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: isDark ? const Color(0xFF1D202A) : const Color(0xFFF3F4F6),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: theme.colorScheme.outline),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Directionality(
+                      textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
+                      child: Text(
+                        whyText,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontSize: 14,
+                          height: 1.5,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+
+            const SizedBox(height: 22),
+
+            // H. Reporting + Primary Source CTA
+            Tooltip(
+              message: 'Report Issue',
+              child: SizedBox(
+                width: double.infinity,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: theme.colorScheme.primary,
+                      side: BorderSide(
+                        color: theme.colorScheme.primary.withValues(alpha: 0.35),
+                      ),
+                      backgroundColor: isDark
+                          ? const Color(0xFF28161A)
+                          : const Color(0xFFFEF2F2),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                    onPressed: _showReportDialog,
+                    child: const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.flag_outlined, size: 18),
+                        SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            'Report Issue',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ),
+            if (primaryUrl != null) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 46),
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: theme.colorScheme.primary,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                    onPressed: () => _launchUrl(context, primaryUrl),
+                    child: const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.open_in_new, size: 18),
+                        SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            'Open Original Article',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+
             const SizedBox(height: 24),
             const Divider(),
             const SizedBox(height: 16),
-            Text(
-              'Sources & Citations',
-              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 16),
-            ...card.sources.map((source) => _buildSourceTile(context, source)),
+
+            // I. Sources & Citations
+            _sectionHeading(context, 'Sources & Citations'),
+            const SizedBox(height: 12),
+            if (card.sources.isEmpty)
+              Text(
+                'Original publisher links are unavailable for this record.',
+                style: theme.textTheme.bodySmall,
+              )
+            else
+              ...card.sources.map((source) => _buildSourceTile(context, source)),
           ],
         ),
       ),
@@ -463,38 +653,49 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
 
   Widget _buildSourceTile(BuildContext context, CardSourceOut source) {
     final theme = Theme.of(context);
+    final hasUrl = source.url.trim().isNotEmpty;
+    final statusText = source.provenanceStatus == 'verified_identity'
+        ? 'Verified publisher identity'
+        : source.provenanceStatus == 'unresolved'
+            ? 'Unresolved provenance'
+            : 'Direct source link';
 
-    IconData icon = Icons.article_outlined;
-    Color iconColor = Colors.grey;
-    String typeLabel = 'News Source';
-
-    if (source.provenanceStatus == 'verified_identity') {
-      iconColor = Colors.green;
-      icon = Icons.verified;
-      typeLabel = 'Original Reporting';
-    } else if (source.urlType == 'aggregator') {
-      iconColor = Colors.orange;
-      icon = Icons.copy;
-      typeLabel = 'Syndicated / Aggregator';
-    } else if (source.trustTier == '1' || source.trustTier == 'Tier 1') {
-      iconColor = Colors.blue;
-      icon = Icons.account_balance;
-      typeLabel = 'Official Source';
-    }
-
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: CircleAvatar(
-        backgroundColor: iconColor.withValues(alpha: 0.1),
-        child: Icon(icon, color: iconColor, size: 20),
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      elevation: 0,
+      color: theme.cardColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: theme.colorScheme.outline),
       ),
-      title: Text(source.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-      subtitle: Text(typeLabel, style: theme.textTheme.bodySmall?.copyWith(color: iconColor)),
-      trailing: IconButton(
-        icon: const Icon(Icons.open_in_new),
-        onPressed: () => _launchUrl(context, source.url),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        leading: CircleAvatar(
+          backgroundColor: theme.colorScheme.primary.withValues(alpha: 0.1),
+          child: Text(
+            source.name.isNotEmpty ? source.name[0].toUpperCase() : '?',
+            style: TextStyle(
+              color: theme.colorScheme.primary,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+        title: Text(
+          source.name,
+          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+        ),
+        subtitle: Text(
+          '$statusText\n${hasUrl ? source.url : 'No direct URL available'}',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 12,
+            color: hasUrl ? theme.colorScheme.primary : Colors.grey,
+          ),
+        ),
+        trailing: hasUrl ? const Icon(Icons.open_in_new, size: 18) : null,
+        onTap: hasUrl ? () => _launchUrl(context, source.url) : null,
       ),
-      onTap: () => _launchUrl(context, source.url),
     );
   }
 }
