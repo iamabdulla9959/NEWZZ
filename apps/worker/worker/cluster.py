@@ -119,11 +119,16 @@ def compute_vector_similarity(
         and article.embedding is not None
         and candidate.embedding is not None
     ):
-        dist_expr = Article.embedding.cosine_distance(candidate.embedding)
-        dist = db.query(dist_expr).filter(Article.id == article.id).scalar()
-        if dist is not None:
-            sim = 1.0 - float(dist)
-            return sim >= threshold, sim
+        from sqlalchemy import text as _sa_text
+        has_pgvector = bool(
+            db.execute(_sa_text("SELECT 1 FROM pg_extension WHERE extname = 'vector'")).scalar()
+        )
+        if has_pgvector:
+            dist_expr = Article.embedding.cosine_distance(candidate.embedding)
+            dist = db.query(dist_expr).filter(Article.id == article.id).scalar()
+            if dist is not None:
+                sim = 1.0 - float(dist)
+                return sim >= threshold, sim
 
     # SQLite fallback path: sklearn TF-IDF cosine similarity
     article_text = f"{article.title}\n{article.raw_text}"

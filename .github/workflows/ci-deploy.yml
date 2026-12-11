@@ -1,0 +1,63 @@
+name: CI & Railway Auto-Deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r apps/api/requirements.txt
+          pip install -r apps/worker/requirements.txt
+
+      - name: Run Python compile check
+        run: python -m compileall -q apps packages scripts website_scraping
+
+      - name: Run backend & worker test suite
+        env:
+          PYTHONPATH: ".:apps/api:apps/worker:packages"
+        run: pytest apps/worker apps/api packages/ranking_engine/tests website_scraping/tests -q --tb=short
+
+  deploy-railway:
+    needs: backend-tests
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.NEWZZ_RAILWAY_AUTODEPLOY == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Railway CLI
+        run: npm install -g @railway/cli
+
+      - name: Deploy newzz-api to Railway
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
+        run: |
+          if [ -z "$RAILWAY_TOKEN" ]; then
+            echo "Skipping deploy: RAILWAY_API_TOKEN secret is not set."
+            exit 0
+          fi
+          railway up --service newzz-api --ci
+
+      - name: Deploy newzz-worker to Railway
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
+        run: |
+          if [ -z "$RAILWAY_TOKEN" ]; then
+            exit 0
+          fi
+          railway up --service newzz-worker --ci

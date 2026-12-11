@@ -21,6 +21,13 @@ depends_on: Union[str, Sequence[str], None] = None
 def upgrade() -> None:
     bind = op.get_bind()
     if bind.dialect.name == "postgresql":
+        has_vector = bind.execute(
+            sa.text("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")
+        ).scalar()
+        if not has_vector:
+            # Managed Postgres instances without pgvector extension keep JSON embeddings
+            # and fall back to TF-IDF similarity in the clustering worker.
+            return
         # Enable pgvector extension in PostgreSQL / Supabase
         op.execute("CREATE EXTENSION IF NOT EXISTS vector;")
         # Alter column type to vector(768)
@@ -41,6 +48,11 @@ def upgrade() -> None:
 def downgrade() -> None:
     bind = op.get_bind()
     if bind.dialect.name == "postgresql":
+        has_ext = bind.execute(
+            sa.text("SELECT 1 FROM pg_extension WHERE extname = 'vector'")
+        ).scalar()
+        if not has_ext:
+            return
         op.execute("DROP INDEX IF EXISTS idx_articles_embedding;")
         op.execute(
             "ALTER TABLE articles ALTER COLUMN embedding TYPE json USING "

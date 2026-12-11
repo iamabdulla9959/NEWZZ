@@ -1,0 +1,85 @@
+name: Build Android Release APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/mobile_app/**"
+      - ".github/workflows/android-apk.yml"
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: "Override NEWZZ_API_BASE_URL for the APK"
+        required: false
+        default: ""
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.4"
+          channel: "stable"
+          cache: true
+
+      - name: Flutter pub get & analyze
+        working-directory: apps/mobile_app
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos
+
+      - name: Run Flutter tests
+        working-directory: apps/mobile_app
+        run: flutter test
+
+      - name: Configure Android signing keystore
+        working-directory: apps/mobile_app/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEY_PROPERTIES" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > newzz-upload-keystore.jks
+            echo "$ANDROID_KEY_PROPERTIES" > key.properties
+          else
+            keytool -genkeypair -v -keystore newzz-upload-keystore.jks \
+              -alias newzz_upload -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass newzz_ci_release -keypass newzz_ci_release \
+              -dname "CN=NEWZZ, OU=Mobile, O=NEWZZ, L=Hyderabad, ST=Telangana, C=IN"
+            cat > key.properties << 'EOF'
+          storePassword=newzz_ci_release
+          keyPassword=newzz_ci_release
+          keyAlias=newzz_upload
+          storeFile=../newzz-upload-keystore.jks
+          EOF
+          fi
+
+      - name: Build signed release APK
+        working-directory: apps/mobile_app
+        env:
+          INPUT_URL: ${{ github.event.inputs.api_base_url }}
+          VAR_URL: ${{ vars.NEWZZ_API_BASE_URL }}
+        run: |
+          TARGET_URL="${INPUT_URL:-$VAR_URL}"
+          if [ -n "$TARGET_URL" ]; then
+            flutter build apk --release --dart-define="NEWZZ_API_BASE_URL=${TARGET_URL}"
+          else
+            flutter build apk --release
+          fi
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: newzz-android-apk
+          path: apps/mobile_app/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30
