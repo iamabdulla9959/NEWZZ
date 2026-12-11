@@ -50,6 +50,10 @@ if (-not ($existingServices -contains "Postgres")) {
     Write-Host "Provisioning Railway PostgreSQL database..."
     railway add --database postgres --json | Out-Null
 }
+if (-not ($existingServices -contains "Redis")) {
+    Write-Host "Provisioning Railway Redis cache..."
+    railway add --database redis --json | Out-Null
+}
 if (-not ($existingServices -contains "newzz-api")) {
     Write-Host "Creating service 'newzz-api'..."
     railway add --service newzz-api --json | Out-Null
@@ -112,6 +116,7 @@ Write-Host "Configuring environment variables on newzz-api and newzz-worker..."
 foreach ($svc in @("newzz-api", "newzz-worker")) {
     Set-RailwayVarSafe $svc "APP_ENV" "production"
     Set-RailwayVarSafe $svc "DATABASE_URL" '${{Postgres.DATABASE_URL}}'
+    Set-RailwayVarSafe $svc "REDIS_URL" '${{Redis.REDIS_URL}}'
     Set-RailwayVarSafe $svc "ADMIN_API_KEY" $adminKey
     if ($svc -eq "newzz-api") {
         Set-RailwayVarSafe $svc "CORS_ORIGINS" $corsOrigins
