@@ -72,7 +72,7 @@ try {
     }
 } catch {}
 if (-not $apiUrl) {
-    $domainOut = railway domain --service newzz-api --port 8000 --json 2>&1
+    $domainOut = railway domain --service newzz-api --port 8080 --json 2>&1
     try {
         $parsedDomain = $domainOut | ConvertFrom-Json
         $rawDom = $null
