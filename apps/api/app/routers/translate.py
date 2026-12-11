@@ -7,9 +7,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import Card
+from app.models import Card, CardTranslation
 from app.translation import LANGUAGE_BY_CODE, SUPPORTED_LANGUAGES
-from app.translation_service import get_provider_diagnostics, translate_card_record
+from app.translation_service import get_provider_diagnostics, translate_card_record, _content_hash
 from app.translation_limits import consume_translation_budget
 
 router = APIRouter(prefix="/translate", tags=["translation"])
@@ -70,6 +70,21 @@ def translate_card(
     )
     if card is None:
         raise HTTPException(status_code=404, detail="card not found")
+    lang_code = (lang or "en").strip().lower()
+    if lang_code != "en" and lang_code in LANGUAGE_BY_CODE:
+        src_hash = _content_hash(card.headline, card.summary, card.priority_reason, "")
+        cached = (
+            db.query(CardTranslation)
+            .filter(
+                CardTranslation.card_id == card.id,
+                CardTranslation.target_language == lang_code,
+                CardTranslation.source_hash == src_hash,
+                CardTranslation.validation_passed.is_(True),
+            )
+            .one_or_none()
+        )
+        if cached is not None:
+            return _strip_public_full_body(translate_card_record(db, card, lang, include_content=False))
     identity = _client_identity(request)
     consume_translation_budget(identity, 1)
     result = translate_card_record(db, card, lang, include_content=False)
@@ -95,7 +110,6 @@ def translate_cards_batch(
     card_ids = list(dict.fromkeys(str(cid).strip() for cid in payload.card_ids if str(cid).strip()))
     if not card_ids:
         return {"target_language": lang, "rtl": LANGUAGE_BY_CODE[lang].rtl, "items": []}
-    consume_translation_budget(_client_identity(request), len(card_ids))
 
     cards = (
         db.query(Card)
@@ -103,6 +117,30 @@ def translate_cards_batch(
         .all()
     )
     by_id = {c.id: c for c in cards}
+
+    uncached_count = 0
+    if lang != "en" and cards:
+        cached_map = {
+            row.card_id: row
+            for row in db.query(CardTranslation)
+            .filter(
+                CardTranslation.card_id.in_(list(by_id.keys())),
+                CardTranslation.target_language == lang,
+                CardTranslation.validation_passed.is_(True),
+            )
+            .all()
+        }
+        for cid in card_ids:
+            card = by_id.get(cid)
+            if card is None:
+                continue
+            src_hash = _content_hash(card.headline, card.summary, card.priority_reason, "")
+            hit = cached_map.get(cid)
+            if hit is None or hit.source_hash != src_hash:
+                uncached_count += 1
+
+    if uncached_count > 0:
+        consume_translation_budget(_client_identity(request), uncached_count)
     results = []
     for cid in card_ids:
         card = by_id.get(cid)

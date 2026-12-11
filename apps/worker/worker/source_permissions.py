@@ -74,6 +74,36 @@ OFFICIAL_INSTITUTION_ALLOWLIST: dict[str, dict[str, str]] = {
         "issuing_authority": "U.S. Geological Survey (USGS)",
         "policy_scope": "US Federal Government seismic hazard feeds (17 U.S.C. § 105 Public Domain) with direct link.",
     },
+    "www.nsf.gov": {
+        "publisher_key": "nsf",
+        "issuing_authority": "National Science Foundation (NSF)",
+        "policy_scope": "US Federal Government scientific research news (17 U.S.C. § 105 Public Domain) with direct link.",
+    },
+    "nsf.gov": {
+        "publisher_key": "nsf",
+        "issuing_authority": "National Science Foundation (NSF)",
+        "policy_scope": "US Federal Government scientific research news (17 U.S.C. § 105 Public Domain) with direct link.",
+    },
+    "www.nist.gov": {
+        "publisher_key": "nist",
+        "issuing_authority": "National Institute of Standards and Technology (NIST)",
+        "policy_scope": "US Federal Government standards, AI & cybersecurity news (17 U.S.C. § 105 Public Domain) with direct link.",
+    },
+    "nist.gov": {
+        "publisher_key": "nist",
+        "issuing_authority": "National Institute of Standards and Technology (NIST)",
+        "policy_scope": "US Federal Government standards, AI & cybersecurity news (17 U.S.C. § 105 Public Domain) with direct link.",
+    },
+    "www.noaa.gov": {
+        "publisher_key": "noaa",
+        "issuing_authority": "National Oceanic and Atmospheric Administration (NOAA)",
+        "policy_scope": "US Federal Government weather & climate news (17 U.S.C. § 105 Public Domain) with direct link.",
+    },
+    "noaa.gov": {
+        "publisher_key": "noaa",
+        "issuing_authority": "National Oceanic and Atmospheric Administration (NOAA)",
+        "policy_scope": "US Federal Government weather & climate news (17 U.S.C. § 105 Public Domain) with direct link.",
+    },
 }
 
 
@@ -272,6 +302,87 @@ SOURCE_PERMISSION_REGISTER: dict[str, SourcePermissionRecord] = {
         images="check_third_party",
         permission_evidence=(
             "US Federal Government USGS earthquake and hazard data/feeds are public domain under "
+            "17 U.S.C. § 105 with direct institutional attribution."
+        ),
+        reviewer="newzz-compliance-phase3",
+        date_checked="2026-12-11",
+        expiry_or_review_date="2027-06-11",
+    ),
+    "nsf": SourcePermissionRecord(
+        publisher_key="nsf",
+        display_name="National Science Foundation (NSF)",
+        hostnames=("www.nsf.gov", "nsf.gov"),
+        fetch="official_only",
+        store_metadata=True,
+        store_rss_excerpt=True,
+        store_article_body=False,
+        store_ai_summary=True,
+        ai_processing=True,
+        summarise=True,
+        translate=True,
+        embeddings=True,
+        preserve_verbatim_rss=False,
+        count_for_corroboration=False,
+        is_official_institution=True,
+        issuing_authority="National Science Foundation (NSF)",
+        public_display_mode="attributed_official_with_link",
+        images="check_third_party",
+        permission_evidence=(
+            "US Federal Government NSF science research releases are public domain under "
+            "17 U.S.C. § 105 with direct institutional attribution."
+        ),
+        reviewer="newzz-compliance-phase3",
+        date_checked="2026-12-11",
+        expiry_or_review_date="2027-06-11",
+    ),
+    "nist": SourcePermissionRecord(
+        publisher_key="nist",
+        display_name="National Institute of Standards and Technology (NIST)",
+        hostnames=("www.nist.gov", "nist.gov"),
+        fetch="official_only",
+        store_metadata=True,
+        store_rss_excerpt=True,
+        store_article_body=False,
+        store_ai_summary=True,
+        ai_processing=True,
+        summarise=True,
+        translate=True,
+        embeddings=True,
+        preserve_verbatim_rss=False,
+        count_for_corroboration=False,
+        is_official_institution=True,
+        issuing_authority="National Institute of Standards and Technology (NIST)",
+        public_display_mode="attributed_official_with_link",
+        images="check_third_party",
+        permission_evidence=(
+            "US Federal Government NIST technology & AI standards announcements are public domain under "
+            "17 U.S.C. § 105 with direct institutional attribution."
+        ),
+        reviewer="newzz-compliance-phase3",
+        date_checked="2026-12-11",
+        expiry_or_review_date="2027-06-11",
+    ),
+    "noaa": SourcePermissionRecord(
+        publisher_key="noaa",
+        display_name="National Oceanic and Atmospheric Administration (NOAA)",
+        hostnames=("www.noaa.gov", "noaa.gov"),
+        fetch="official_only",
+        store_metadata=True,
+        store_rss_excerpt=True,
+        store_article_body=False,
+        store_ai_summary=True,
+        ai_processing=True,
+        summarise=True,
+        translate=True,
+        embeddings=True,
+        preserve_verbatim_rss=False,
+        count_for_corroboration=False,
+        is_official_institution=True,
+        issuing_authority="National Oceanic and Atmospheric Administration (NOAA)",
+        public_display_mode="attributed_official_with_link",
+        images="check_third_party",
+        permission_evidence=(
+            "US Federal Government NOAA weather and climate releases are public domain under "
             "17 U.S.C. § 105 with direct institutional attribution."
         ),
         reviewer="newzz-compliance-phase3",

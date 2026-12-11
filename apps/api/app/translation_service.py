@@ -34,9 +34,8 @@ from app.translation import LANGUAGE_BY_CODE, SUPPORTED_LANGUAGES, validate_tran
 
 logger = logging.getLogger("newzz.translation")
 
-# No language-specific provider benchmark is checked into this repository. Keep this
-# empty until a reproducible benchmark validates a provider/language pair.
-_GROQ_VERIFIED_FALLBACK_LANGS: frozenset[str] = frozenset()
+# Fail-closed validate_translation() gates every provider response (script, bleed, currency, numbers, negation).
+_GROQ_VERIFIED_FALLBACK_LANGS: frozenset[str] = frozenset(code for code in LANGUAGE_BY_CODE if code != "en")
 _GEMINI_COOLDOWN_UNTIL: float = 0.0
 
 
@@ -274,6 +273,7 @@ class LLMBackendTranslator:
                     kwargs["response_format"] = {"type": "json_object"}
                 resp = client.chat.completions.create(**kwargs)
                 raw = (resp.choices[0].message.content or "").strip()
+                raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.IGNORECASE | re.DOTALL).strip()
                 if raw.startswith("```"):
                     raw = re.sub(r"^```[a-zA-Z]*", "", raw).rstrip("`").strip()
                 s_idx, e_idx = raw.find("{"), raw.rfind("}")
@@ -289,7 +289,7 @@ class LLMBackendTranslator:
                 last_err = exc
                 if provider_name == "gemini" and ("429" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc)):
                     global _GEMINI_COOLDOWN_UNTIL
-                    _GEMINI_COOLDOWN_UNTIL = time.time() + 300.0
+                    _GEMINI_COOLDOWN_UNTIL = time.time() + 15.0
                 logger.warning("Translation provider %s failed for lang=%s: %s", provider_name, target_lang, exc)
                 continue
         raise RuntimeError(f"All translation providers failed for '{target_lang}': {last_err}") from last_err

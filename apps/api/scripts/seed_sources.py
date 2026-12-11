@@ -70,6 +70,27 @@ EXAMPLE_SOURCES = [
         "trust_tier": "1",
     },
     {
+        "name": "National Science Foundation (NSF)",
+        "category": "science",
+        "region": None,
+        "rss_url": "https://www.nsf.gov/rss/rss_www_news.xml",
+        "trust_tier": "1",
+    },
+    {
+        "name": "NIST Technology & AI News",
+        "category": "tech",
+        "region": None,
+        "rss_url": "https://www.nist.gov/news-events/news/rss.xml",
+        "trust_tier": "1",
+    },
+    {
+        "name": "NOAA Climate & Environment",
+        "category": "environment",
+        "region": None,
+        "rss_url": "https://www.noaa.gov/rss.xml",
+        "trust_tier": "1",
+    },
+    {
         "name": "Reuters World",
         "category": "international",
         "region": None,

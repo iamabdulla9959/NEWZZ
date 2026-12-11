@@ -234,39 +234,60 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> with SingleTickerProvid
   Future<void> _translatePendingCards(String targetLang, List<CardOut> loadedCards) async {
     final pendingIds = loadedCards
         .where(
-          (c) =>
-              !(c.hasTranslation && c.translationLanguage == targetLang) &&
-              c.translationStatus != 'unavailable',
+          (c) => !(c.hasTranslation && c.translationLanguage == targetLang),
         )
         .map((c) => c.id)
-        .take(15)
+        .take(18)
         .toList();
     if (pendingIds.isEmpty) return;
 
-    try {
-      final translations = await _newsService.translateBatch(
-        pendingIds,
-        targetLang: targetLang,
-      );
-      if (!mounted || _selectedLanguage != targetLang || translations.isEmpty) return;
+    const chunkSize = 3;
+    for (var start = 0; start < pendingIds.length; start += chunkSize) {
+      if (!mounted || _selectedLanguage != targetLang) return;
+      final end = (start + chunkSize > pendingIds.length) ? pendingIds.length : start + chunkSize;
+      final chunk = pendingIds.sublist(start, end);
+      try {
+        final translations = await _newsService.translateBatch(
+          chunk,
+          targetLang: targetLang,
+        );
+        if (!mounted || _selectedLanguage != targetLang || translations.isEmpty) continue;
 
-      final byId = <String, Map<String, dynamic>>{};
-      for (final item in translations) {
-        final cid = item['card_id']?.toString();
-        if (cid != null && cid.isNotEmpty) {
-          byId[cid] = item;
+        final byId = <String, Map<String, dynamic>>{};
+        for (final item in translations) {
+          final cid = item['card_id']?.toString();
+          if (cid != null && cid.isNotEmpty) {
+            byId[cid] = item;
+          }
         }
-      }
-      if (byId.isEmpty) return;
+        if (byId.isEmpty) continue;
 
+        setState(() {
+          _stories = _stories.map((c) {
+            final payload = byId[c.id];
+            return payload != null ? c.applyTranslationPayload(payload) : c;
+          }).toList();
+        });
+      } catch (_) {
+        // Continue remaining chunks cleanly; preserved original English remains intact.
+      }
+    }
+  }
+
+  Future<void> _translateSingleCardIfNeeded(CardOut card) async {
+    final targetLang = _selectedLanguage;
+    if (targetLang == 'en') return;
+    if (card.hasTranslation && card.translationLanguage == targetLang) return;
+    try {
+      final payload = await _newsService.translateCard(card.id, targetLang: targetLang);
+      if (!mounted || _selectedLanguage != targetLang) return;
       setState(() {
-        _stories = _stories.map((c) {
-          final payload = byId[c.id];
-          return payload != null ? c.applyTranslationPayload(payload) : c;
-        }).toList();
+        _stories = _stories
+            .map((c) => c.id == card.id ? c.applyTranslationPayload(payload) : c)
+            .toList();
       });
     } catch (_) {
-      // Fail closed: keep preserved original English when translation service is unreachable.
+      // Fail closed cleanly.
     }
   }
 
@@ -574,6 +595,9 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> with SingleTickerProvid
         physics: const AlwaysScrollableScrollPhysics(),
         itemCount: _stories.length,
         onPageChanged: (index) {
+          if (index >= 0 && index < _stories.length) {
+            _translateSingleCardIfNeeded(_stories[index]);
+          }
           if (index >= _stories.length - 2 && _hasMore && !_isFetchingMore) {
             _fetchFeed(refresh: false);
           }

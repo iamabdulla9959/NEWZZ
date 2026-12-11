@@ -15,7 +15,7 @@ from redis import Redis
 
 from app.config import settings
 
-REQUESTS_PER_MINUTE = 10
+REQUESTS_PER_MINUTE = 30
 CARDS_PER_DAY = 100
 REDIS = Redis.from_url(settings.redis_url, socket_connect_timeout=0.25, socket_timeout=0.25)
 _lock = threading.Lock()

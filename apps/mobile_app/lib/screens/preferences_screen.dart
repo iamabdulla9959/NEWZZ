@@ -103,14 +103,18 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
       await prefs.setStringList('selected_categories', _selectedCategories);
       await prefs.setString('preferred_language', _selectedLanguage);
 
-      await _newsService
-          .updateUserPreferences(
-            _deviceId!,
-            _selectedCategories,
-            preferredLanguage: _selectedLanguage,
-            preferredState: _selectedState,
-          )
-          .timeout(const Duration(seconds: 3));
+      try {
+        await _newsService
+            .updateUserPreferences(
+              _deviceId!,
+              _selectedCategories,
+              preferredLanguage: _selectedLanguage,
+              preferredState: _selectedState,
+            )
+            .timeout(const Duration(seconds: 8));
+      } catch (_) {
+        // Local SharedPreferences are already saved; keep UI responsive even on transient sync timeouts.
+      }
 
       if (mounted) {
         Navigator.pop(context, true);

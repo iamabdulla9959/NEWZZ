@@ -98,7 +98,7 @@ def run_rss_once(
     current_gen = lease_generation
     if require_lease:
         acquired, gen = acquire_lease_with_generation(
-            db, lease_name="canonical_ingestion", holder_id=w_id, ttl_seconds=300
+            db, lease_name="canonical_ingestion", holder_id=w_id, ttl_seconds=900
         )
         if not acquired:
             print(f"[{w_id}] Skipped RSS run: execution lease held by another process", flush=True)

@@ -105,11 +105,26 @@ def process_eligible_clusters(
     lease_name: str = "canonical_ingestion",
 ) -> list[str]:
     produced: list[str] = []
-    clusters = db.query(StoryCluster).filter(StoryCluster.eligible.is_(True)).all()
+    clusters = db.query(StoryCluster).filter(StoryCluster.eligible.is_(True)).order_by(StoryCluster.created_at.desc()).all()
+    # Round-robin interleave across primary sources so all categories publish evenly instead of starving behind one feed.
+    buckets: dict[str, list[StoryCluster]] = {}
+    for cl in clusters:
+        first_art = db.query(Article.source_id).filter(Article.cluster_id == cl.id).first()
+        key = str(first_art[0]) if first_art else "unknown"
+        buckets.setdefault(key, []).append(cl)
+    interleaved: list[StoryCluster] = []
+    bucket_lists = list(buckets.values())
+    idx_rr = 0
+    while any(idx_rr < len(b) for b in bucket_lists):
+        for b in bucket_lists:
+            if idx_rr < len(b):
+                interleaved.append(b[idx_rr])
+        idx_rr += 1
+    clusters = interleaved
     print(f"[Pipeline] Found {len(clusters)} eligible clusters to process", flush=True)
     for idx, cluster in enumerate(clusters):
         if expected_lease_holder is not None and expected_lease_generation is not None:
-            from worker.coordination import validate_lease_fencing, StaleLeaseError
+            from worker.coordination import validate_lease_fencing, renew_lease, StaleLeaseError
             if not validate_lease_fencing(
                 db,
                 lease_name=lease_name,
@@ -120,6 +135,13 @@ def process_eligible_clusters(
                 raise StaleLeaseError(
                     f"Lease fencing failed for '{lease_name}': holder '{expected_lease_holder}' at gen {expected_lease_generation} superseded"
                 )
+            renew_lease(
+                db,
+                lease_name=lease_name,
+                holder_id=expected_lease_holder,
+                ttl_seconds=600,
+                expected_generation=expected_lease_generation,
+            )
 
         existing = (
             db.query(Card)
