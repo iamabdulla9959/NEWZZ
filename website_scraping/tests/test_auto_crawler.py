@@ -100,7 +100,7 @@ def test_parse_feed_articles_deduplication():
 
     seen_links = {"https://example.com/seen"}
 
-    with patch("feedparser.parse", return_value=mock_feed):
+    with patch("auto_news_crawler.is_allowed_by_robots", return_value=True), patch("feedparser.parse", return_value=mock_feed):
         new_items = parse_feed_articles(
             feed_url="https://fake-feed.xml",
             scope="Global",
@@ -160,4 +160,57 @@ def test_generate_factual_article_summary_insufficient_content_fallback():
     assert "Reporting from Goa Herald: Local road construction approved." == summary
     assert "Goa Herald" in key_facts[1]
     assert words > 0
+
+
+def test_append_articles_never_mutates_legacy_feed_json():
+    """Verify append_articles_to_file writes only local scraper JSON and never modifies feed.json."""
+    from pathlib import Path
+    from auto_news_crawler import append_articles_to_file, sync_articles_to_feed_json
+
+    repo_root = Path(__file__).resolve().parents[2]
+    root_feed = repo_root / "feed.json"
+    static_feed = repo_root / "apps" / "api" / "app" / "static" / "feed.json"
+    root_before = root_feed.read_text(encoding="utf-8")
+    static_before = static_feed.read_text(encoding="utf-8")
+
+    with tempfile.NamedTemporaryFile(mode="w+", delete=False, encoding="utf-8") as tmp:
+        tmp_path = tmp.name
+
+    try:
+        articles = [
+            {"title": "Scraped headline", "link": "https://www.thehindu.com/news/test-item", "scope": "India", "category": "National"}
+        ]
+        append_articles_to_file(tmp_path, articles)
+        sync_articles_to_feed_json(articles)
+        assert root_feed.read_text(encoding="utf-8") == root_before
+        assert static_feed.read_text(encoding="utf-8") == static_before
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+
+def test_robots_txt_compliance_blocks_disallowed_paths():
+    """Verify is_allowed_by_robots blocks disallowed URLs cleanly."""
+    import auto_news_crawler
+
+    auto_news_crawler._ROBOTS_CACHE.clear()
+
+    class FakeResp:
+        def __init__(self, body: bytes):
+            self._lines = body.splitlines(keepends=True)
+
+        def readlines(self):
+            return self._lines
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    robots_txt = b"User-agent: *\nDisallow: /private/\n"
+    with patch("urllib.request.urlopen", return_value=FakeResp(robots_txt)):
+        assert auto_news_crawler.is_allowed_by_robots("https://publisher.example/private/story") is False
+        assert auto_news_crawler.is_allowed_by_robots("https://publisher.example/news/story") is True
+
 

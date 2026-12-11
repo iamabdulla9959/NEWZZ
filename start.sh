@@ -9,7 +9,7 @@ echo "Starting NEWZZ Backend on Render..."
 # Apply database migrations if alembic is configured and postgresql is target
 if [ -f "apps/api/alembic.ini" ] && [[ "${DATABASE_URL}" == postgres* ]]; then
     echo "Applying Alembic database migrations on PostgreSQL..."
-    alembic -c apps/api/alembic.ini upgrade head || echo "Alembic migration notice, proceeding with startup..."
+    alembic -c apps/api/alembic.ini upgrade head
 fi
 
 # Launch FastAPI web application with Uvicorn (Web API service only)

@@ -29,7 +29,7 @@ from worker.currents import CURRENTS_POLL_INTERVAL_MINUTES, poll_currents_source
 from worker.pipeline import cluster_unassigned_articles, evaluate_cluster, process_eligible_clusters
 from worker.scoring import recalculate_recent_cards_decay
 import httpx
-from worker.ingest import ingest_rss_source, USER_AGENT
+from worker.ingest import ingest_rss_source, ingest_scraped_articles, USER_AGENT
 from worker.coordination import (
     acquire_lease,
     acquire_lease_with_generation,
@@ -79,6 +79,7 @@ def _get_llm_client() -> MultiProviderClient | None:
         os.getenv("GEMINI_API_KEY"),
         os.getenv("GROQ_API_KEY"),
         os.getenv("OPENROUTER_API_KEY"),
+        os.getenv("OLLAMA_MODEL"),
     ])
     return MultiProviderClient() if has_llm_key else None
 
@@ -151,17 +152,12 @@ def run_rss_once(
                 raise StaleLeaseError(f"Lease superseded for worker '{w_id}' at gen {current_gen} before clustering")
 
         clustered = cluster_unassigned_articles(db)
-        for cluster in db.query(StoryCluster).all():
-            evaluate_cluster(db, cluster)
-
-        published_or_queued: list[str] = []
-        if active_llm:
-            published_or_queued = process_eligible_clusters(
-                db,
-                active_llm,
-                expected_lease_holder=w_id if require_lease else None,
-                expected_lease_generation=current_gen if require_lease else None,
-            )
+        published_or_queued = run_canonical_pipeline(
+            db,
+            active_llm,
+            expected_lease_holder=w_id if require_lease else None,
+            expected_lease_generation=current_gen if require_lease else None,
+        )
 
         print(
             f"[RSS] sources_polled={polled} ingest_new={created} clustered={clustered} "
@@ -222,12 +218,7 @@ def run_newsdata_once(llm: MultiProviderClient | None = None) -> None:
 
         # Articles flow into the EXACT same clustering and verification pipeline
         clustered = cluster_unassigned_articles(db)
-        for cluster in db.query(StoryCluster).all():
-            evaluate_cluster(db, cluster)
-
-        published_or_queued: list[str] = []
-        if active_llm:
-            published_or_queued = process_eligible_clusters(db, active_llm)
+        published_or_queued = run_canonical_pipeline(db, active_llm)
 
         print(
             f"[NewsData] sources_polled={polled} ingest_new={created} credits_used={credits_used} clustered={clustered} cards={len(published_or_queued)} errors={len(errors)}"
@@ -268,10 +259,7 @@ def run_currents_once(llm: MultiProviderClient | None = None) -> None:
             db, api_key=os.getenv("CURRENTS_API_KEY", "").strip(), llm=active_llm
         )
         clustered = cluster_unassigned_articles(db)
-        for cluster in db.query(StoryCluster).all():
-            evaluate_cluster(db, cluster)
-        if active_llm:
-            process_eligible_clusters(db, active_llm)
+        run_canonical_pipeline(db, active_llm)
         print(
             f"[Currents] sources_polled={polled} ingest_new={created} requests={requests_used} "
             f"clustered={clustered} errors={len(errors)}"
@@ -393,13 +381,145 @@ def run_scheduled_rss():
     run_rss_once(require_lease=True)
 
 
+def run_source_health_once() -> None:
+    """Measure source reachability and current valid RSS entries separately from ingestion."""
+    db = SessionLocal()
+    holder = f"{WORKER_ID}-source-health"
+    acquired, generation = acquire_lease_with_generation(
+        db, lease_name="source_health_monitor", holder_id=holder, ttl_seconds=1800
+    )
+    if not acquired:
+        db.close()
+        return
+    started = time.monotonic()
+    result = {"checked": 0}
+    errors = []
+    try:
+        from worker.source_health import poll_source_health
+        result = poll_source_health(db)
+        print(f"[SourceHealth] {result}", flush=True)
+    except Exception as exc:
+        errors.append(f"source_health_failed:{type(exc).__name__}")
+        print(f"[SourceHealth] monitor failed: {type(exc).__name__}", flush=True)
+        db.rollback()
+    finally:
+        try:
+            db.add(WorkerRun(
+                id=new_id(), provider="source_health", sources_polled=result.get("checked", 0),
+                articles_ingested=0, errors=errors or None,
+                duration_seconds=round(time.monotonic() - started, 3),
+            ))
+            db.commit()
+        except Exception as exc:
+            print(f"[SourceHealth] run status record failed: {type(exc).__name__}", flush=True)
+            db.rollback()
+        release_lease(db, lease_name="source_health_monitor", holder_id=holder, expected_generation=generation)
+        db.close()
+
+
+def run_canonical_pipeline(
+    db,
+    llm: MultiProviderClient | None,
+    *,
+    expected_lease_holder: str | None = None,
+    expected_lease_generation: int | None = None,
+) -> list[str]:
+    """Evaluates all story clusters and processes eligible ones through the single editorial pipeline."""
+    for cluster in db.query(StoryCluster).all():
+        evaluate_cluster(db, cluster)
+
+    if not llm:
+        return []
+    return process_eligible_clusters(
+        db,
+        llm,
+        expected_lease_holder=expected_lease_holder,
+        expected_lease_generation=expected_lease_generation,
+    )
+
+
+def run_scraper_once(
+    llm: MultiProviderClient | None = None,
+    articles: list[dict] | None = None,
+    news_json_path: str | Path | None = None,
+) -> dict[str, int]:
+    """Ingests web-scraped articles into canonical Article storage and runs the shared verification pipeline."""
+    import json
+
+    start_time = time.time()
+    db = SessionLocal()
+    active_llm = llm if llm is not None else _get_llm_client()
+    payload_articles = list(articles) if articles is not None else []
+    errors: list[str] = []
+    created = 0
+    skipped = 0
+    clustered = 0
+    cards: list[str] = []
+
+    if articles is None:
+        target_path = Path(news_json_path) if news_json_path else (_repo_root / "website_scraping" / "news.json")
+        if target_path.exists():
+            try:
+                content = target_path.read_text(encoding="utf-8").strip()
+                if content.startswith("["):
+                    payload_articles = json.loads(content)
+                elif content:
+                    for line in content.splitlines():
+                        if line.strip():
+                            payload_articles.append(json.loads(line.strip()))
+            except Exception as exc:
+                errors.append(f"Failed loading scraper JSON: {type(exc).__name__}")
+
+    try:
+        if payload_articles:
+            created, skipped = ingest_scraped_articles(db, payload_articles, llm=active_llm)
+        clustered = cluster_unassigned_articles(db)
+        cards = run_canonical_pipeline(db, active_llm)
+        print(
+            f"[Scraper] submitted={len(payload_articles)} ingest_new={created} skipped={skipped} "
+            f"clustered={clustered} cards={len(cards)} errors={len(errors)}"
+        )
+        return {
+            "submitted": len(payload_articles),
+            "created": created,
+            "skipped": skipped,
+            "clustered": clustered,
+            "cards": len(cards),
+        }
+    except Exception as exc:
+        errors.append(f"Scraper worker run exception: {exc}")
+        raise
+    finally:
+        try:
+            db.add(
+                WorkerRun(
+                    id=new_id(),
+                    provider="scraper_pipeline",
+                    sources_polled=len(payload_articles),
+                    articles_ingested=created,
+                    credits_used=0,
+                    errors=errors or None,
+                    duration_seconds=round(time.time() - start_time, 3),
+                )
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+        finally:
+            db.close()
+
+
 def run_once() -> None:
-    """Runs RSS, Currents, NewsData, recency decay, and any pending manual requests."""
+    """Runs RSS, optionally licensed Currents/NewsData, optional scraper ingest, recency decay, and pending manual requests."""
     llm = _get_llm_client()
     process_pending_requests(llm=llm)
     run_rss_once(llm=llm)
-    run_currents_once(llm=llm)
-    run_newsdata_once(llm=llm)
+    if os.getenv("ALLOW_CURRENTS_PUBLIC") == "1":
+        run_currents_once(llm=llm)
+    if os.getenv("ALLOW_NEWSDATA_PUBLIC") == "1":
+        run_newsdata_once(llm=llm)
+    if os.getenv("ENABLE_SCRAPER_JSON_INGEST") == "1":
+        run_scraper_once(llm=llm, news_json_path=os.getenv("SCRAPER_NEWS_JSON_PATH"))
     run_recency_decay_once()
 
 
@@ -445,28 +565,38 @@ def main() -> None:
             id="rss_ingest",
             max_instances=1,
         )
-    scheduler.add_job(
-        run_currents_once,
-        "interval",
-        minutes=CURRENTS_INGEST_INTERVAL_MINUTES,
-        next_run_time=now + timedelta(minutes=2),
-        id="currents_ingest",
-        max_instances=1,
-    )
-    scheduler.add_job(
-        run_newsdata_once,
-        "interval",
-        minutes=NEWSDATA_INGEST_INTERVAL_MINUTES,
-        next_run_time=now + timedelta(minutes=5),
-        id="newsdata_ingest",
-        max_instances=1,
-    )
+    if os.getenv("ALLOW_CURRENTS_PUBLIC") == "1":
+        scheduler.add_job(
+            run_currents_once,
+            "interval",
+            minutes=CURRENTS_INGEST_INTERVAL_MINUTES,
+            next_run_time=now + timedelta(minutes=2),
+            id="currents_ingest",
+            max_instances=1,
+        )
+    if os.getenv("ALLOW_NEWSDATA_PUBLIC") == "1":
+        scheduler.add_job(
+            run_newsdata_once,
+            "interval",
+            minutes=NEWSDATA_INGEST_INTERVAL_MINUTES,
+            next_run_time=now + timedelta(minutes=5),
+            id="newsdata_ingest",
+            max_instances=1,
+        )
     scheduler.add_job(
         run_recency_decay_once,
         "interval",
         minutes=RECENCY_DECAY_INTERVAL_MINUTES,
         next_run_time=now + timedelta(minutes=15),
         id="recency_decay",
+        max_instances=1,
+    )
+    scheduler.add_job(
+        run_source_health_once,
+        "interval",
+        minutes=int(os.getenv("SOURCE_HEALTH_INTERVAL_MINUTES", "30")),
+        next_run_time=now + timedelta(minutes=3),
+        id="source_health_monitor",
         max_instances=1,
     )
     rss_display = (
@@ -480,7 +610,8 @@ def main() -> None:
         f"RSS every {rss_display}, "
         f"Currents every {CURRENTS_INGEST_INTERVAL_MINUTES}m, "
         f"NewsData every {NEWSDATA_INGEST_INTERVAL_MINUTES}m, "
-        f"RecencyDecay every {RECENCY_DECAY_INTERVAL_MINUTES}m",
+        f"RecencyDecay every {RECENCY_DECAY_INTERVAL_MINUTES}m, "
+        f"SourceHealth every {os.getenv('SOURCE_HEALTH_INTERVAL_MINUTES', '30')}m",
         flush=True,
     )
     try:

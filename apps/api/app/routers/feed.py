@@ -1,8 +1,10 @@
+from collections import deque
 import re
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 import sqlalchemy as sa
 from sqlalchemy.orm import Session, selectinload
 
@@ -10,43 +12,64 @@ from sqlalchemy.orm import Session, selectinload
 _repo_root = Path(__file__).resolve().parents[4]
 if str(_repo_root) not in sys.path:
     sys.path.insert(0, str(_repo_root))
+_worker_root = _repo_root / "apps" / "worker"
+if str(_worker_root) not in sys.path:
+    sys.path.insert(0, str(_worker_root))
 
 from app.db import get_db
-from app.models import Card, UserPreferences, new_id
+from app.models import Card, CardTranslation, EditorialHistory, ReviewQueueItem, UserPreferences, new_id
+from app.translation import LANGUAGE_BY_CODE, RTL_LANGUAGES
 from app.schemas import (
     CardOut,
+    CardReportIn,
+    CardReportOut,
     CardSourceOut,
     FeedOut,
     UserPreferencesIn,
     UserPreferencesOut,
 )
+from worker.source_permissions import get_official_institution_metadata, is_action_permitted, is_official_institution_url
+from worker.verify import SourceRef, count_independent_sources, is_publish_eligible, determine_verification_type
 
 router = APIRouter()
+
+_REPORT_WINDOW_SECONDS = 300
+_REPORT_MAX_PER_WINDOW = 10
+_REPORT_BUCKETS: dict[str, deque[float]] = {}
+
+
+@router.get("/card/{card_id}/history")
+def get_editorial_history(card_id: str, db: Session = Depends(get_db)) -> dict:
+    card = db.query(Card).filter(Card.id == card_id, Card.verified_status == "published").one_or_none()
+    if card is None:
+        raise HTTPException(status_code=404, detail="card not found")
+    events = (
+        db.query(EditorialHistory).filter(EditorialHistory.card_id == card_id)
+        .order_by(EditorialHistory.occurred_at.asc(), EditorialHistory.id.asc()).all()
+    )
+    return {"card_id": card_id, "events": [
+        {"article_id": event.article_id, "event_type": event.event_type,
+         "previous_value": event.previous_value, "new_value": event.new_value,
+         "occurred_at": event.occurred_at.isoformat(), "actor": event.actor,
+         "reason": event.reason, "supporting_evidence": event.supporting_evidence}
+        for event in events
+    ]}
 
 
 @router.get("/feed", response_model=FeedOut)
 def get_feed(
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     categories: str | None = Query(default=None),
     category: str | None = Query(default=None),
     district: str | None = Query(default=None),
     state: str | None = Query(default=None),
     device_id: str | None = Query(default=None),
+    lang: str | None = Query(default=None),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=500),
-    refresh: bool = Query(default=False),
 ) -> FeedOut:
     if not categories and category:
         categories = category
-
-    # If user explicitly requested refresh, or on top-of-feed load, trigger live wire crawl
-    if offset == 0:
-        try:
-            from scripts.ingest_real_live_news import fetch_and_build_live_feed
-            background_tasks.add_task(fetch_and_build_live_feed, target_state=state, max_per_feed=15)
-        except Exception:
-            pass
 
     # Canonical category and synonyms mapping to guarantee matching across all DB conventions
     _CAT_SYNONYMS = {
@@ -149,11 +172,18 @@ def get_feed(
     from packages.ranking_engine.relevance_engine import RelevanceEngine
     from packages.ranking_engine.urgency_engine import UrgencyEngine
     from packages.ranking_engine.verification_engine import VerificationEngine
+    from packages.ranking_engine.importance_levels import classify_importance
 
     scored_cards: list[Card] = []
     seen_cluster_keys: dict[tuple[str, str], Card] = {}
 
     for card in candidates:
+        sources_list = card.sources or []
+        verification = _verification_metadata(sources_list, scope=card.category or "")
+        # Never serialize a published badge when the stored source links cannot
+        # establish two independent, direct publishers.
+        if not verification["eligible"] or card.verification_type == "flagged_conflict":
+            continue
         # 1. Importance (0..100) - Dynamic contextual multi-dimensional evaluation
         dims, imp = ImportanceEngine.analyze_event_text(card.headline, card.summary, card.category)
 
@@ -171,7 +201,6 @@ def get_feed(
         
         # 4. Verification (0..100)
         ver = float(getattr(card, "verification_score", 0.0) or 0.0)
-        sources_list = card.sources or []
         tier1_count = 0
         if ver <= 0.0:
             src_dicts = []
@@ -209,6 +238,10 @@ def get_feed(
 
         # Attach computed dynamic attributes for serialization
         card.importance_score = scoring_out.objective_importance
+        card.impact_evidence = dims.model_dump()
+        card.importance_level, card.importance_explanation = classify_importance(
+            scoring_out.objective_importance, scoring_out.urgency, card.impact_evidence
+        )
         card.urgency_score = scoring_out.urgency
         card.freshness_score = scoring_out.freshness
         card.verification_score = scoring_out.verification_confidence
@@ -246,10 +279,26 @@ def get_feed(
     total = len(unique_rows)
     rows = unique_rows[offset : offset + limit]
     empty_reason = "no_eligible_stories" if not rows and total == 0 else None
+
+    target_lang = (lang or "").strip().lower()
+    cached_translations: dict[str, CardTranslation] = {}
+    if target_lang and target_lang != "en" and target_lang in LANGUAGE_BY_CODE and rows:
+        row_ids = [c.id for c in rows]
+        tx_rows = (
+            db.query(CardTranslation)
+            .filter(
+                CardTranslation.card_id.in_(row_ids),
+                CardTranslation.target_language == target_lang,
+                CardTranslation.validation_passed.is_(True),
+            )
+            .all()
+        )
+        cached_translations = {tx.card_id: tx for tx in tx_rows}
+
     return FeedOut(
-        items=[_to_out(c) for c in rows], 
-        offset=offset, 
-        limit=limit, 
+        items=[_to_out(c, target_lang=target_lang or None, cached_tx=cached_translations.get(c.id)) for c in rows],
+        offset=offset,
+        limit=limit,
         total=total,
         fallback_used=fallback_used,
         fallback_level=fallback_level,
@@ -261,10 +310,12 @@ def get_feed(
 def get_user_preferences(device_id: str, db: Session = Depends(get_db)) -> UserPreferencesOut:
     pref = db.query(UserPreferences).filter(UserPreferences.device_id == device_id).first()
     if pref is None:
-        return UserPreferencesOut(device_id=device_id, category_order=[])
+        return UserPreferencesOut(device_id=device_id, category_order=[], preferred_language="en", preferred_state=None)
     return UserPreferencesOut(
         device_id=pref.device_id,
         category_order=pref.category_order or [],
+        preferred_language=getattr(pref, "preferred_language", "en") or "en",
+        preferred_state=getattr(pref, "preferred_state", None),
         created_at=pref.created_at,
         updated_at=pref.updated_at,
     )
@@ -276,21 +327,31 @@ def update_user_preferences(
     payload: UserPreferencesIn,
     db: Session = Depends(get_db),
 ) -> UserPreferencesOut:
+    pref_lang = (payload.preferred_language or "en").strip().lower()
+    if pref_lang not in LANGUAGE_BY_CODE:
+        pref_lang = "en"
     pref = db.query(UserPreferences).filter(UserPreferences.device_id == device_id).first()
     if pref is None:
         pref = UserPreferences(
             id=new_id(),
             device_id=device_id,
             category_order=payload.category_order,
+            preferred_language=pref_lang,
+            preferred_state=payload.preferred_state,
         )
         db.add(pref)
     else:
         pref.category_order = payload.category_order
+        pref.preferred_language = pref_lang
+        if payload.preferred_state is not None:
+            pref.preferred_state = payload.preferred_state
     db.commit()
     db.refresh(pref)
     return UserPreferencesOut(
         device_id=pref.device_id,
         category_order=pref.category_order or [],
+        preferred_language=pref.preferred_language or "en",
+        preferred_state=pref.preferred_state,
         created_at=pref.created_at,
         updated_at=pref.updated_at,
     )
@@ -325,6 +386,8 @@ def _classify_card_source(source) -> CardSourceOut:
         or "legacy unresolved provenance" in name_str.lower()
     ):
         provenance_status = "unresolved"
+    elif url_type == "aggregator":
+        provenance_status = "unresolved"
     elif url_type == "direct":
         url_lower = raw_url.lower()
         name_lower = name_str.lower()
@@ -349,29 +412,123 @@ def _classify_card_source(source) -> CardSourceOut:
     )
 
 
-def _to_out(card: Card) -> CardOut:
-    sources_out = [_classify_card_source(s) for s in (card.sources or [])]
-    valid_publishers = {
-        s.name.strip().lower()
-        for s in sources_out
-        if s.provenance_status != "unresolved" and s.name.strip()
+def _verification_metadata(sources, scope: str = "") -> dict:
+    refs = []
+    for source in sources:
+        src_url = getattr(source, "url", "") or ""
+        src_id = str(getattr(source, "source_id", "") or "")
+        src_name = getattr(source, "name", "") or ""
+        parent_src = getattr(source, "source", None)
+        v_local = bool(getattr(source, "verified_local_source", False) or getattr(parent_src, "verified_local_source", False))
+        refs.append(
+            SourceRef(
+                source_id=src_id,
+                trust_tier=getattr(source, "trust_tier", ""),
+                name=src_name,
+                url=src_url,
+                verified_local_source=v_local,
+                official_institution=is_official_institution_url(src_url),
+                permitted_for_corroboration=is_action_permitted(
+                    "count_for_corroboration",
+                    source_id=src_id,
+                    source_name=src_name,
+                    url=src_url,
+                ),
+            )
+        )
+    groups = count_independent_sources(refs)
+    return {
+        "independent_source_count": len(groups),
+        "eligible": is_publish_eligible(refs, scope=scope),
+        "verification_type": determine_verification_type(refs, scope=scope),
     }
-    corroboration_count = max(1, len(valid_publishers)) if valid_publishers else len(sources_out) or 1
-    is_single_source = corroboration_count <= 1
 
-    # Guard verification_type: single-source cards must NEVER be described as cross-verified
-    raw_ver_type = card.verification_type
-    if is_single_source or len(sources_out) <= 1:
-        ver_type = "single_source" if raw_ver_type != "official_source" else "official_source"
+
+def _ensure_unsplash_utm(url: str | None) -> str | None:
+    if not url or not isinstance(url, str):
+        return None
+    cleaned = url.strip()
+    if not cleaned:
+        return None
+    if "utm_source=" in cleaned:
+        return cleaned
+    sep = "&" if "?" in cleaned else "?"
+    return f"{cleaned}{sep}utm_source=newzz&utm_medium=referral"
+
+
+def _to_out(
+    card: Card,
+    *,
+    target_lang: str | None = None,
+    cached_tx: CardTranslation | None = None,
+) -> CardOut:
+    sources_out = [_classify_card_source(s) for s in (card.sources or [])]
+    verification = _verification_metadata(card.sources or [], scope=card.category or "")
+    corroboration_count = verification["independent_source_count"]
+    is_single_source = corroboration_count <= 1
+    ver_type = (
+        "flagged_conflict" if card.verification_type == "flagged_conflict"
+        else verification["verification_type"] if verification["eligible"]
+        else "single_source" if corroboration_count == 1
+        else "unverified"
+    )
+
+    tx_status = "original"
+    tx_headline = None
+    tx_summary = None
+    tx_why = None
+    tx_provider = None
+    is_rtl = False
+    if target_lang and target_lang != "en":
+        if cached_tx is not None and cached_tx.validation_passed:
+            tx_status = "translated"
+            tx_headline = cached_tx.translated_headline
+            tx_summary = cached_tx.translated_summary
+            tx_why = cached_tx.translated_why
+            tx_provider = cached_tx.provider
+            is_rtl = target_lang in RTL_LANGUAGES
+        else:
+            tx_status = "unavailable"
+
+    # Strict Unsplash attribution safeguard: strip image_url if photographer or profile URL is missing
+    img_url = (card.image_url or "").strip() or None
+    img_author = (card.image_author or "").strip() or None
+    img_author_url = _ensure_unsplash_utm(card.image_author_url)
+    img_is_illustrative = False
+    img_caption = None
+    img_src_name = None
+    img_src_url = None
+    if img_url and img_author and img_author_url:
+        img_is_illustrative = True
+        img_caption = "Illustrative image"
+        img_src_name = "Unsplash"
+        img_src_url = "https://unsplash.com/?utm_source=newzz&utm_medium=referral"
     else:
-        ver_type = raw_ver_type or "multi_source"
+        img_url = None
+        img_author = None
+        img_author_url = None
+
+    evidence = getattr(card, "impact_evidence", None)
+    evidence_dict = evidence if isinstance(evidence, dict) else {}
+    issuing_authority = evidence_dict.get("issuing_authority")
+    if not issuing_authority and ver_type == "official_source":
+        for src in card.sources or []:
+            meta = get_official_institution_metadata(getattr(src, "url", None))
+            if meta:
+                issuing_authority = meta["issuing_authority"]
+                break
+        if not issuing_authority and sources_out:
+            issuing_authority = sources_out[0].name
+    applicable_period = evidence_dict.get("applicable_period")
+    raw_supporting = evidence_dict.get("summary_supporting_sources")
+    supporting_sources = [str(s) for s in raw_supporting] if isinstance(raw_supporting, list) else []
 
     return CardOut(
         id=card.id,
         headline=card.headline,
         summary=card.summary,
         category=card.category,
-        verified_status=card.verified_status,
+        verified_status=card.verified_status if verification["eligible"] else "pending_review",
         verification_type=ver_type,
         corroboration_count=corroboration_count,
         is_single_source=is_single_source,
@@ -383,15 +540,97 @@ def _to_out(card: Card) -> CardOut:
         objective_score=getattr(card, "objective_score", 0.0) or 0.0,
         priority_score=getattr(card, "priority_score", 5) or 5,
         importance_score=getattr(card, "importance_score", 0.0) or 0.0,
+        importance_level=getattr(card, "importance_level", "Low") or "Low",
+        importance_explanation=getattr(card, "importance_explanation", "") or "",
         urgency_score=getattr(card, "urgency_score", 0.0) or 0.0,
         freshness_score=getattr(card, "freshness_score", 0.0) or 0.0,
         verification_score=getattr(card, "verification_score", 0.0) or 0.0,
         personal_relevance_score=getattr(card, "personal_relevance_score", 0.0) or 0.0,
         final_feed_score=getattr(card, "final_feed_score", 0.0) or 0.0,
         priority_reason=getattr(card, "priority_reason", "") or "",
-        impact_evidence=getattr(card, "impact_evidence", None),
-        image_url=card.image_url,
-        image_author=card.image_author,
-        image_author_url=card.image_author_url,
+        impact_evidence=evidence,
+        image_url=img_url,
+        image_author=img_author,
+        image_author_url=img_author_url,
+        image_is_illustrative=img_is_illustrative,
+        image_caption=img_caption,
+        image_source_name=img_src_name,
+        image_source_url=img_src_url,
+        issuing_authority=issuing_authority,
+        applicable_period=applicable_period,
+        summary_supporting_sources=supporting_sources,
         sources=sources_out,
+        original_language="en",
+        translation_language=target_lang or "en",
+        translation_status=tx_status,
+        translated_headline=tx_headline,
+        translated_summary=tx_summary,
+        translated_why=tx_why,
+        translation_provider=tx_provider,
+        rtl=is_rtl,
+    )
+
+
+@router.post("/card/{card_id}/report", response_model=CardReportOut)
+def report_card_issue(
+    card_id: str,
+    payload: CardReportIn,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> CardReportOut:
+    """Allows readers to flag factual inaccuracies, translation issues, or offensive AI content."""
+    card = db.query(Card).filter(Card.id == card_id, Card.verified_status == "published").one_or_none()
+    if card is None:
+        raise HTTPException(status_code=404, detail="card not found")
+
+    peer = request.client.host if request.client else "unknown"
+    bucket_key = f"{peer}:{payload.device_id or 'anon'}"
+    now = time.monotonic()
+    q = _REPORT_BUCKETS.setdefault(bucket_key, deque())
+    while q and (now - q[0]) > _REPORT_WINDOW_SECONDS:
+        q.popleft()
+    if len(q) >= _REPORT_MAX_PER_WINDOW:
+        raise HTTPException(status_code=429, detail="report rate limit exceeded; please try again later")
+    q.append(now)
+
+    actor = (payload.device_id or peer or "reader")[:64]
+    detail_clean = payload.details.strip()
+    reason_text = f"{payload.reason}: {detail_clean}" if detail_clean else payload.reason
+    review_id = new_id()
+    db.add(
+        ReviewQueueItem(
+            id=review_id,
+            card_id=card.id,
+            reasons=[f"reader_report:{payload.reason}"],
+            source_excerpts=detail_clean[:1000] if detail_clean else f"Reader reported {payload.reason}",
+            status="pending",
+        )
+    )
+    first_article_id = next(
+        (str(cs.article_id) for cs in (card.sources or []) if getattr(cs, "article_id", None)),
+        card.id,
+    )
+    db.add(
+        EditorialHistory(
+            id=new_id(),
+            article_id=first_article_id,
+            card_id=card.id,
+            event_type="reader_report",
+            previous_value={"verified_status": card.verified_status},
+            new_value={
+                "verified_status": card.verified_status,
+                "review_item_id": review_id,
+                "reason_code": payload.reason,
+            },
+            actor=actor,
+            reason=reason_text[:1000],
+            occurred_at=datetime.now(timezone.utc),
+        )
+    )
+    db.commit()
+    return CardReportOut(
+        status="queued_for_review",
+        card_id=card.id,
+        reason=payload.reason,
+        review_item_id=review_id,
     )

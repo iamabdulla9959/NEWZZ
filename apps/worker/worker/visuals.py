@@ -18,45 +18,57 @@ logger = logging.getLogger("newsreels.visuals")
 # In-memory query cache to preserve Unsplash rate limits
 _UNSPLASH_CACHE: dict[str, list[dict[str, Any]]] = {}
 
+UNSPLASH_UTM = "utm_source=newzz&utm_medium=referral"
+UNSPLASH_HOME_URL = f"https://unsplash.com/?{UNSPLASH_UTM}"
+
 SENSITIVE_WORDS = {
     "kill", "dead", "death", "died", "toll", "collapse", "tragedy",
     "murder", "blast", "bomb", "casualt", "victim", "drown", "fire",
-    "accident", "suicide", "shooting", "funeral", "grief"
+    "accident", "suicide", "shooting", "funeral", "grief",
+    "crash", "disaster", "cyclone", "earthquake", "flood", "riot",
+    "assault", "terror", "arson", "hospitalized", "stampede",
 }
 
 
 def is_sensitive_story(text: str) -> bool:
-    """Checks if a story contains sensitive/tragic themes that should NOT use stock photos."""
+    """Checks if a story contains sensitive/tragic/incident themes that should NOT use stock photos."""
     if matches_sensitivity(text):
         return True
     tokens = set(re.findall(r"[a-z']+", (text or "").lower()))
     return bool(tokens & SENSITIVE_WORDS)
 
 
+def _with_utm(url: str | None, utm: str = UNSPLASH_UTM) -> str | None:
+    if not url or not isinstance(url, str):
+        return None
+    cleaned = url.strip()
+    if not cleaned:
+        return None
+    sep = "&" if "?" in cleaned else "?"
+    if "utm_source=" in cleaned:
+        return cleaned
+    return f"{cleaned}{sep}{utm}"
+
+
 class UnsplashClient:
     def __init__(self, access_key: str | None = None) -> None:
-        self.access_key = access_key or os.getenv("UNSPLASH_ACCESS_KEY", "").strip()
-        self.utm = "utm_source=news_reels&utm_medium=referral"
+        self.access_key = (access_key if access_key is not None else os.getenv("UNSPLASH_ACCESS_KEY", "")).strip()
+        self.utm = UNSPLASH_UTM
 
-    def search_photo(self, query: str) -> dict[str, str | None]:
-        """Search Unsplash for a portrait photo matching the query.
-        Returns dict with keys: 'image_url', 'image_author', 'image_author_url'.
-        """
-        import random
-        
-        query_clean = query.strip().lower()
+    def search_photos(self, query: str, per_page: int = 10) -> list[dict[str, Any]]:
+        query_clean = (query or "").strip().lower()
         if not query_clean:
-            return {"image_url": None, "image_author": None, "image_author_url": None}
+            return []
 
         if query_clean not in _UNSPLASH_CACHE:
             if not self.access_key:
                 logger.warning("Unsplash access key not configured")
-                return {"image_url": None, "image_author": None, "image_author_url": None}
+                return []
 
             encoded_query = urllib.parse.quote(query_clean)
             url = (
                 f"https://api.unsplash.com/search/photos"
-                f"?query={encoded_query}&per_page=30&orientation=portrait"
+                f"?query={encoded_query}&per_page={per_page}&orientation=portrait"
             )
             req = urllib.request.Request(
                 url,
@@ -65,7 +77,6 @@ class UnsplashClient:
                     "Accept-Version": "v1",
                 },
             )
-
             try:
                 with urllib.request.urlopen(req, timeout=10.0) as resp:
                     data = json.loads(resp.read().decode())
@@ -74,31 +85,93 @@ class UnsplashClient:
                 logger.warning("Unsplash search failed for '%s': %s", query_clean, exc)
                 _UNSPLASH_CACHE[query_clean] = []
 
-        results = _UNSPLASH_CACHE.get(query_clean, [])
-        if not results:
-            return {"image_url": None, "image_author": None, "image_author_url": None}
+        return list(_UNSPLASH_CACHE.get(query_clean, []))
 
-        photo = random.choice(results)
-        image_url = photo.get("urls", {}).get("regular") or photo.get("urls", {}).get("small")
-        user = photo.get("user", {})
+    def trigger_download(self, download_location: str | None) -> bool:
+        """Calls Unsplash download_location ONLY when a photo is explicitly chosen/attached."""
+        if not download_location or not self.access_key:
+            return False
+        req = urllib.request.Request(
+            download_location,
+            headers={
+                "Authorization": f"Client-ID {self.access_key}",
+                "Accept-Version": "v1",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10.0) as resp:
+                return 200 <= getattr(resp, "status", 200) < 300
+        except Exception as exc:
+            logger.warning("Unsplash download trigger failed: %s", exc)
+            return False
+
+    def format_curated_photo(self, photo: dict[str, Any]) -> dict[str, Any]:
+        """Builds full Unsplash attribution payload with hotlinked image + dedicated photographer profile URL."""
+        urls = photo.get("urls") or {}
+        image_url = urls.get("regular") or urls.get("small")
+        user = photo.get("user") or {}
         author_name = user.get("name") or user.get("username")
-        author_link = user.get("links", {}).get("html")
-        if author_link:
-            author_link = f"{author_link}?{self.utm}"
-
+        raw_profile_url = (user.get("links") or {}).get("html")
+        if not raw_profile_url and user.get("username"):
+            raw_profile_url = f"https://unsplash.com/@{user['username']}"
+        author_link = _with_utm(raw_profile_url, self.utm)
+        download_location = (photo.get("links") or {}).get("download_location")
         return {
             "image_url": image_url,
             "image_author": author_name,
             "image_author_url": author_link,
+            "image_source_name": "Unsplash",
+            "image_source_url": f"https://unsplash.com/?{self.utm}",
+            "image_is_illustrative": True,
+            "download_location": download_location,
         }
+
+    def select_photo(self, photo: dict[str, Any]) -> dict[str, Any]:
+        """Formats photo attribution and triggers download_location at explicit selection time."""
+        formatted = self.format_curated_photo(photo)
+        dl = formatted.get("download_location")
+        if dl:
+            self.trigger_download(dl)
+        return formatted
+
+    def search_photo(self, query: str) -> dict[str, Any]:
+        """Deterministic non-random lookup (returns first matching candidate if any)."""
+        results = self.search_photos(query)
+        if not results:
+            return {"image_url": None, "image_author": None, "image_author_url": None}
+        return self.select_photo(results[0])
+
+
+def attach_curated_unsplash_photo(
+    card: Card,
+    photo_payload: dict[str, Any],
+    *,
+    client: UnsplashClient | None = None,
+) -> bool:
+    """Explicitly attaches a curated Unsplash photo to a non-sensitive card."""
+    combined_text = f"{card.headline} {card.summary}"
+    if is_sensitive_story(combined_text):
+        card.image_url = None
+        card.image_author = None
+        card.image_author_url = None
+        return False
+
+    unsplash = client or UnsplashClient()
+    selected = unsplash.select_photo(photo_payload)
+    if not selected.get("image_url") or not selected.get("image_author") or not selected.get("image_author_url"):
+        return False
+
+    card.image_url = selected["image_url"]
+    card.image_author = selected["image_author"]
+    card.image_author_url = selected["image_author_url"]
+    return True
 
 
 def derive_visual_query(card: Card) -> str:
-    """Derives a concise, high-relevance search term for Unsplash."""
+    """Derives a concise search term for optional manual Unsplash curation."""
     headline = (card.headline or "").lower()
     category = (card.category or "").lower()
 
-    # Topic-specific heuristics from headline
     if "ai" in headline or "openai" in headline or "microsoft" in headline or "tech" in headline:
         return "artificial intelligence technology"
     if "plane" in headline or "aircraft" in headline or "airport" in headline:
@@ -114,7 +187,6 @@ def derive_visual_query(card: Card) -> str:
     if "space" in headline or "isro" in headline or "moon" in headline:
         return "space rocket astronomy"
 
-    # Category fallback queries
     category_fallbacks = {
         "tech": "modern technology digital",
         "science": "science research laboratory",
@@ -127,27 +199,26 @@ def derive_visual_query(card: Card) -> str:
 
 
 def assign_card_visuals(card: Card, db: Session | None = None) -> None:
-    """Assigns CC0 photography or triggers Editorial Typography for sensitive stories."""
+    """Defaults to clean editorial typography (AUTO_ATTACH_STOCK_IMAGES=0).
+    Automated pipelines MUST NOT attach random stock imagery unless explicitly enabled.
+    Sensitive/incident stories never receive stock photos.
+    """
     combined_text = f"{card.headline} {card.summary}"
 
-    # 1. Sensitive story check -> Keep image_url=None for Editorial Typographic Card
-    if is_sensitive_story(combined_text):
-        logger.info("Card %s flagged as sensitive; using Rich Editorial Typography (no stock photo)", card.id)
+    if is_sensitive_story(combined_text) or os.getenv("AUTO_ATTACH_STOCK_IMAGES", "0") != "1":
         card.image_url = None
         card.image_author = None
         card.image_author_url = None
         return
 
-    # 2. General story -> Query Unsplash
     client = UnsplashClient()
     query = derive_visual_query(card)
     photo_data = client.search_photo(query)
-
-    card.image_url = photo_data.get("image_url")
-    card.image_author = photo_data.get("image_author")
-    card.image_author_url = photo_data.get("image_author_url")
-
-    if card.image_url:
-        logger.info("Assigned Unsplash image to card %s via query '%s'", card.id, query)
+    if photo_data.get("image_url") and photo_data.get("image_author") and photo_data.get("image_author_url"):
+        card.image_url = photo_data["image_url"]
+        card.image_author = photo_data["image_author"]
+        card.image_author_url = photo_data["image_author_url"]
     else:
-        logger.info("No photo found for card %s via query '%s'; falling back to typography", card.id, query)
+        card.image_url = None
+        card.image_author = None
+        card.image_author_url = None

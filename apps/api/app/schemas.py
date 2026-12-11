@@ -1,6 +1,7 @@
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class CardSourceOut(BaseModel):
@@ -31,6 +32,8 @@ class CardOut(BaseModel):
     objective_score: float = 0.0
     priority_score: int = 5
     importance_score: float = 0.0
+    importance_level: str = "Low"
+    importance_explanation: str = ""
     urgency_score: float = 0.0
     freshness_score: float = 0.0
     verification_score: float = 0.0
@@ -41,7 +44,22 @@ class CardOut(BaseModel):
     image_url: str | None = None
     image_author: str | None = None
     image_author_url: str | None = None
+    image_is_illustrative: bool = False
+    image_caption: str | None = None
+    image_source_name: str | None = None
+    image_source_url: str | None = None
+    issuing_authority: str | None = None
+    applicable_period: str | None = None
+    summary_supporting_sources: list[str] = []
     sources: list[CardSourceOut] = []
+    original_language: str = "en"
+    translation_language: str | None = None
+    translation_status: str = "original"
+    translated_headline: str | None = None
+    translated_summary: str | None = None
+    translated_why: str | None = None
+    translation_provider: str | None = None
+    rtl: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -58,11 +76,15 @@ class FeedOut(BaseModel):
 
 class UserPreferencesIn(BaseModel):
     category_order: list[str] = []
+    preferred_language: str = "en"
+    preferred_state: str | None = None
 
 
 class UserPreferencesOut(BaseModel):
     device_id: str
     category_order: list[str] = []
+    preferred_language: str = "en"
+    preferred_state: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -78,3 +100,22 @@ class IngestionHealthOut(BaseModel):
     credits_used: int = 0
     errors: list[str] = []
     duration_seconds: float = 0.0
+
+
+class CardReportIn(BaseModel):
+    reason: Literal[
+        "factual_inaccuracy",
+        "misleading_translation",
+        "offensive_or_harmful_ai_content",
+        "attribution_or_copyright_concern",
+        "other",
+    ]
+    details: str = Field(default="", max_length=1000)
+    device_id: str | None = Field(default=None, max_length=128)
+
+
+class CardReportOut(BaseModel):
+    status: str
+    card_id: str
+    reason: str
+    review_item_id: str

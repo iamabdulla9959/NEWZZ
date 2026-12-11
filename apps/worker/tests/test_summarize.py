@@ -17,7 +17,7 @@ class SequencedLLM:
         return item
 
 
-# VALID fixture uses a 200-250 word summary, matching the LLM prompt spec
+# Structured fixture; short stories are not padded to an arbitrary word count.
 VALID = {
     "headline": "Example Corp opens Exampleville plant",
     "summary": (
@@ -41,6 +41,18 @@ VALID = {
     "content_type": "NEWS",
     "key_facts": ["Example Corp opened a plant in Exampleville", "400 hires planned"],
     "conflicts": [],
+    "summary_sections": {
+        "what_happened": "Example Corp opened a parts plant.",
+        "who_involved": "Example Corp and local officials.",
+        "when_where": "It opened Monday in Exampleville.",
+        "why": "The company cited demand for domestic distribution.",
+        "important_details": "The company expects 400 hires.",
+        "what_next": "Hiring is expected to start in April.",
+        "who_affected": "Local job applicants.",
+        "impact": "The plant adds manufacturing jobs.",
+        "why_it_matters": "It expands local manufacturing capacity.",
+        "unknown": "Investment amount was not disclosed.",
+    },
 }
 
 
@@ -66,7 +78,8 @@ def test_summarize_returns_schema():
         },
     ]
     data = summarize_articles(llm, articles)
-    assert set(data) >= {"headline", "summary", "category", "key_facts", "conflicts"}
+    assert set(data) >= {"headline", "summary", "category", "key_facts", "conflicts", "summary_sections"}
+    assert "What happened?" in data["summary"]
 
 
 def test_malformed_output_retried_then_succeeds():
@@ -83,6 +96,21 @@ def test_malformed_output_retried_then_fails():
     with pytest.raises(RuntimeError):
         summarize_articles(llm, [{"name": "Example Gazette", "title": "x", "url": "u", "text": "t"}])
     assert llm.calls == 2
+
+
+def test_missing_summary_section_is_retried_then_rejected():
+    invalid = {**VALID, "summary_sections": {"what_happened": "Plant opened."}}
+    llm = SequencedLLM([invalid, invalid])
+    with pytest.raises(RuntimeError, match="missing summary section"):
+        summarize_articles(llm, [{"name": "Gazette", "title": "Plant", "url": "u", "text": "Plant opened."}])
+
+
+def test_empty_conditional_sections_are_omitted_without_padding():
+    short = {**VALID, "summary_sections": {**VALID["summary_sections"], "who_affected": "", "impact": None}}
+    result = summarize_articles(SequencedLLM([short]), [{"name": "Gazette", "title": "Plant", "url": "u", "text": "Plant opened."}])
+    assert "What happened? Example Corp opened a parts plant." in result["summary"]
+    assert "Who is affected?" not in result["summary"]
+    assert "What is the impact?" not in result["summary"]
 
 
 def test_judge_fact_consistency_valid():

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../api/news_service.dart';
+import '../core/constants/supported_languages.dart';
 import '../core/theme/app_theme.dart';
 import 'landing_onboarding_screen.dart';
+import 'legal_info_screen.dart';
 
 class PreferencesScreen extends StatefulWidget {
   final NewsService? newsService;
@@ -24,6 +26,7 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
 
   List<String> _selectedCategories = [];
   String? _selectedState;
+  String _selectedLanguage = 'en';
 
   final List<String> _states = [
     // 28 Indian States
@@ -55,6 +58,7 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
     }
 
     _selectedState = prefs.getString('selected_state');
+    _selectedLanguage = SupportedLanguages.normalize(prefs.getString('preferred_language'));
     final cachedCats = prefs.getStringList('selected_categories');
     if (cachedCats != null && cachedCats.isNotEmpty) {
       _selectedCategories = List<String>.from(cachedCats);
@@ -68,6 +72,9 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
         setState(() {
           _deviceId = deviceId;
           _selectedCategories = List<String>.from(userPrefs.categoryOrder);
+          if (userPrefs.preferredLanguage.isNotEmpty) {
+            _selectedLanguage = SupportedLanguages.normalize(userPrefs.preferredLanguage);
+          }
           _isLoading = false;
         });
       }
@@ -94,9 +101,15 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
         await prefs.remove('selected_state');
       }
       await prefs.setStringList('selected_categories', _selectedCategories);
+      await prefs.setString('preferred_language', _selectedLanguage);
 
       await _newsService
-          .updateUserPreferences(_deviceId!, _selectedCategories)
+          .updateUserPreferences(
+            _deviceId!,
+            _selectedCategories,
+            preferredLanguage: _selectedLanguage,
+            preferredState: _selectedState,
+          )
           .timeout(const Duration(seconds: 3));
 
       if (mounted) {
@@ -165,6 +178,28 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
                     });
                   },
                 ),
+                const SizedBox(height: 28),
+                Text('Reading Language', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                Text(
+                  'Select your preferred news language. Bookmarks and regional settings are preserved when changing language.',
+                  style: theme.textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: SupportedLanguages.normalize(_selectedLanguage),
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Language (23 Indian Languages)',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: SupportedLanguages.all
+                      .map((l) => DropdownMenuItem(value: l.code, child: Text(l.displayLabel, overflow: TextOverflow.ellipsis)))
+                      .toList(),
+                  onChanged: (val) {
+                    if (val != null) setState(() => _selectedLanguage = val);
+                  },
+                ),
                 const SizedBox(height: 32),
                 Text('Favorite Categories', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
@@ -231,6 +266,20 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
                     Navigator.push(
                       context,
                       MaterialPageRoute(builder: (context) => const LandingOnboardingScreen()),
+                    );
+                  },
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.privacy_tip_outlined),
+                  label: const Text('About, Privacy Policy & Contact'),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                  ),
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => const LegalInfoScreen()),
                     );
                   },
                 ),

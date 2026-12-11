@@ -572,237 +572,41 @@ def generate_factual_summary(cluster: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def sync_to_newsreels_monorepo(card_data: Dict[str, Any], cluster: List[Dict[str, Any]]) -> bool:
-    """If running inside News Reels monorepo, also syncs published cards to newsreels.db."""
+    """Submits scraped raw articles into canonical worker ingestion storage (`articles` table).
+
+    Removes the former direct-to-published Card shortcut: scraped records NEVER
+    self-verify or bypass `worker.pipeline` (clustering, source independence,
+    conflict checks, summarization, validation, and editorial review).
+    """
     try:
         from app.db import SessionLocal
-        from app.models import Article, Card, CardSource, Source, StoryCluster, new_id
-        from worker.visuals import assign_card_visuals
+        from worker.ingest import ingest_scraped_articles
 
-        from packages.ranking_engine.feed_ranking_engine import FeedRankingEngine
-        from packages.ranking_engine.freshness_engine import FreshnessEngine
-        from packages.ranking_engine.importance_engine import ImportanceEngine
-        from packages.ranking_engine.relevance_engine import RelevanceEngine
-        from packages.ranking_engine.urgency_engine import UrgencyEngine
-        from packages.ranking_engine.verification_engine import VerificationEngine
+        if not cluster:
+            return False
 
-        headline = clean_text(card_data["headline"])
-        summary = clean_text(card_data["summary"])
-        # Use canonical category (Title-case) for DB storage — keeps category filter consistent
-        canonical_cat = normalize_category(str(card_data.get("category", "National")))
-        cat_for_engine = canonical_cat.lower()  # engines accept lowercase
-
-        # Parse publication datetime accurately without fabricating current time
-        now = datetime.now(timezone.utc)
-        pub_str = card_data.get("published_at")
-        pub_dt = None
-        if pub_str:
-            try:
-                if isinstance(pub_str, datetime):
-                    pub_dt = pub_str if pub_str.tzinfo else pub_str.replace(tzinfo=timezone.utc)
-                else:
-                    pub_clean = str(pub_str).replace("Z", "+00:00")
-                    pub_dt = datetime.fromisoformat(pub_clean)
-                    if pub_dt.tzinfo is None:
-                        pub_dt = pub_dt.replace(tzinfo=timezone.utc)
-            except Exception:
-                try:
-                    import email.utils
-                    pub_dt = email.utils.parsedate_to_datetime(str(pub_str))
-                    if pub_dt.tzinfo is None:
-                        pub_dt = pub_dt.replace(tzinfo=timezone.utc)
-                except Exception:
-                    pub_dt = None
-
-        # Compute multi-dimensional metrics
-        dims, imp_score = ImportanceEngine.analyze_event_text(
-            title=headline,
-            summary=summary,
-            category=cat_for_engine,
-            llm_dimensions=card_data.get("dimensions"),
-        )
-        urg_score, urg_reason = UrgencyEngine.calculate_urgency(
-            title=headline,
-            summary=summary,
-            is_developing=card_data.get("is_developing"),
-            action_required=card_data.get("action_required"),
-        )
-        frs_score = FreshnessEngine.calculate_freshness(
-            published_at=pub_dt,
-            current_time=now,
-        )
-        src_dicts = [
-            {
-                "name": art.get("source", "Web News"),
-                "tier": "1" if any(t in str(art.get("source", "")).lower() for t in TIER_1_SOURCES) else "2",
-            }
-            for art in cluster
-        ]
-        ver_score, ver_status = VerificationEngine.calculate_verification(
-            sources=src_dicts,
-            conflict_detected=bool(card_data.get("conflict_detected", False)),
-        )
-        tier1_c = sum(1 for s in src_dicts if s["tier"] == "1")
-
-        rel_score = RelevanceEngine.calculate_relevance(
-            story_category=cat_for_engine,
-            story_state=cluster[0].get("state") if cluster else None,
-        )
-        scoring_out = FeedRankingEngine.compute_final_score(
-            objective_importance=imp_score,
-            urgency=urg_score,
-            freshness=frs_score,
-            personal_relevance=rel_score,
-            verification_confidence=ver_score,
-            dimensions=dims,
-            source_count=len(cluster),
-            tier1_count=tier1_c,
-            conflict_detected=bool(card_data.get("conflict_detected", False)),
-        )
+        default_cat = str(card_data.get("category") or "National")
+        prepared: List[Dict[str, Any]] = []
+        for art in cluster:
+            rec = dict(art)
+            if not rec.get("category") and default_cat:
+                rec["category"] = default_cat
+            if not rec.get("published_date") and not rec.get("published_at") and card_data.get("published_at"):
+                rec["published_date"] = card_data.get("published_at")
+            prepared.append(rec)
 
         db = SessionLocal()
         try:
-            # Check for existing card with same headline to avoid duplicates
-            existing_card = db.query(Card).filter(Card.headline == headline).first()
-            if existing_card:
-                existing_card.summary = summary
-                existing_card.priority_score = int(card_data.get("priority_score", 5))
-                existing_card.objective_score = scoring_out.objective_importance
-                existing_card.importance_score = scoring_out.objective_importance
-                existing_card.urgency_score = scoring_out.urgency
-                existing_card.freshness_score = scoring_out.freshness
-                existing_card.verification_score = scoring_out.verification_confidence
-                existing_card.personal_relevance_score = scoring_out.personal_relevance
-                existing_card.final_feed_score = scoring_out.final_feed_score
-                existing_card.priority_reason = scoring_out.priority_reason
-                existing_card.impact_evidence = dims.model_dump()
-                existing_card.verification_type = "cross_verified" if len(cluster) > 1 else "single_source"
-
-                # Ingest articles if not already present
-                for art in cluster:
-                    link = art.get("link")
-                    if link:
-                        existing_art = db.query(Article).filter(Article.url == link).first()
-                        if not existing_art:
-                            src_name = art.get("source", "Web News")
-                            src = db.query(Source).filter(Source.name == src_name).first()
-                            if not src:
-                                src = Source(
-                                    id=new_id(),
-                                    name=src_name,
-                                    category=cat_for_engine,
-                                    region=cluster[0].get("state") if cluster else None,
-                                    trust_tier="1" if any(t in str(src_name).lower() for t in TIER_1_SOURCES) else "2",
-                                    source_type="rss",
-                                    is_active=True,
-                                )
-                                db.add(src)
-                                db.flush()
-                            db.add(
-                                Article(
-                                    id=new_id(),
-                                    source_id=src.id,
-                                    url=link,
-                                    title=art.get("title", headline)[:1024],
-                                    raw_text=art.get("summary", "") or "",
-                                    category=cat_for_engine,
-                                    state=cluster[0].get("state") if cluster else None,
-                                    published_at=pub_dt,
-                                    ingested_at=now,
-                                    cluster_id=existing_card.cluster_id,
-                                )
-                            )
-                db.commit()
-                return True
-
-            sc = StoryCluster(
-                id=new_id(),
-                title_hint=headline,
-                eligible=True,
+            created, _skipped = ingest_scraped_articles(
+                db,
+                prepared,
+                default_category=default_cat,
             )
-            db.add(sc)
-            db.flush()
-
-            card = Card(
-                id=new_id(),
-                cluster_id=sc.id,
-                headline=headline,
-                summary=summary,
-                category=canonical_cat,  # Store Title-case canonical value
-                state=cluster[0].get("state") if cluster else None,
-                verified_status="published",
-                verification_type="cross_verified" if len(cluster) > 1 else "single_source",
-                published_at=pub_dt,
-                objective_score=scoring_out.objective_importance,
-                priority_score=int(card_data.get("priority_score", 5)),
-                importance_score=scoring_out.objective_importance,
-                urgency_score=scoring_out.urgency,
-                freshness_score=scoring_out.freshness,
-                verification_score=scoring_out.verification_confidence,
-                personal_relevance_score=scoring_out.personal_relevance,
-                final_feed_score=scoring_out.final_feed_score,
-                priority_reason=scoring_out.priority_reason,
-                impact_evidence=dims.model_dump(),
-                created_by="website_scraping_bot",
-            )
-            db.add(card)
-            db.flush()
-
-            for art in cluster:
-                cs = CardSource(
-                    id=new_id(),
-                    card_id=card.id,
-                    source_id=sc.id,
-                    name=art.get("source", "Web News"),
-                    url=art.get("link", "https://news.google.com"),
-                    trust_tier="1" if any(t in str(art.get("source", "")).lower() for t in TIER_1_SOURCES) else "2",
-                )
-                db.add(cs)
-
-                # Persist to articles table with URL deduplication
-                link = art.get("link")
-                if link:
-                    existing_art = db.query(Article).filter(Article.url == link).first()
-                    if not existing_art:
-                        src_name = art.get("source", "Web News")
-                        src = db.query(Source).filter(Source.name == src_name).first()
-                        if not src:
-                            src = Source(
-                                id=new_id(),
-                                name=src_name,
-                                category=cat_for_engine,
-                                region=cluster[0].get("state") if cluster else None,
-                                trust_tier="1" if any(t in str(src_name).lower() for t in TIER_1_SOURCES) else "2",
-                                source_type="rss",
-                                is_active=True,
-                            )
-                            db.add(src)
-                            db.flush()
-                        db.add(
-                            Article(
-                                id=new_id(),
-                                source_id=src.id,
-                                url=link,
-                                title=art.get("title", headline)[:1024],
-                                raw_text=art.get("summary", "") or "",
-                                category=cat_for_engine,
-                                state=cluster[0].get("state") if cluster else None,
-                                published_at=pub_dt,
-                                ingested_at=now,
-                                cluster_id=sc.id,
-                            )
-                        )
-
-            try:
-                assign_card_visuals(card, db)
-            except Exception:
-                pass
-
-            db.commit()
-            return True
+            return created > 0
         finally:
             db.close()
     except Exception as exc:
-        logger.error(f"Error syncing to newsreels.db: {exc}", exc_info=True)
+        logger.error(f"Error submitting scraped articles to canonical ingestion: {exc}", exc_info=True)
         return False
 
 

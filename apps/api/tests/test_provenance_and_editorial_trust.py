@@ -91,8 +91,8 @@ def test_provenance_name_only_match_with_google_news_aggregator_url(db):
     assert len(data) == 1
     # Crucial: Aggregator URL must be classified as aggregator, never direct publisher link
     assert data[0]["url_type"] == "aggregator"
-    # Cannot be upgraded to verified_identity without independent direct domain proof
-    assert data[0]["provenance_status"] == "name_only_match"
+    # Aggregator redirect URLs cannot establish direct publisher provenance -> marked unresolved
+    assert data[0]["provenance_status"] == "unresolved"
 
 
 def test_provenance_domain_conflict(db):
@@ -172,14 +172,17 @@ def test_provenance_unresolved_sentinel_publisher(db):
     assert data[0]["provenance_status"] == "unresolved"
     assert data[0]["url_type"] == "aggregator"
 
-    # Check feed endpoint
+    # Check feed endpoint: unresolved sentinel-only card must be excluded from public feed
     feed_resp = client.get("/feed?categories=tech")
     assert feed_resp.status_code == 200
     feed_items = {i["id"]: i for i in feed_resp.json()["items"]}
-    item = feed_items[card.id]
-    assert item["sources"][0]["provenance_status"] == "unresolved"
-    # Verification score must remain baseline without elevation
-    assert item["verification_score"] <= 55.0
+    assert card.id not in feed_items
+
+    # Verify serialization guard preserves unresolved status without elevation
+    from app.routers.feed import _to_out
+    out = _to_out(card)
+    assert out.verified_status == "pending_review"
+    assert out.sources[0].provenance_status == "unresolved"
 
 
 def test_editorial_trust_single_source_never_cross_verified(db):
@@ -220,10 +223,13 @@ def test_editorial_trust_single_source_never_cross_verified(db):
     resp = client.get("/feed?categories=national")
     assert resp.status_code == 200
     items = {i["id"]: i for i in resp.json()["items"]}
-    item = items[card.id]
-    assert item["is_single_source"] is True
-    assert item["corroboration_count"] == 1
-    assert item["verification_type"] == "single_source"
+    assert card.id not in items
+
+    from app.routers.feed import _to_out
+    out = _to_out(card)
+    assert out.verified_status == "pending_review"
+    assert out.is_single_source is True
+    assert out.verification_type != "cross_verified"
 
 
 def test_editorial_trust_multi_source_distinct_corroboration(db):
@@ -244,8 +250,8 @@ def test_editorial_trust_multi_source_distinct_corroboration(db):
     db.add_all([sc, card, s1, s2])
     db.flush()
 
-    cs1 = CardSource(id=new_id(), card_id=card.id, source_id=s1.id, name="The Hindu", url="https://news.google.com/1", trust_tier="1")
-    cs2 = CardSource(id=new_id(), card_id=card.id, source_id=s2.id, name="BBC World", url="https://news.google.com/2", trust_tier="1")
+    cs1 = CardSource(id=new_id(), card_id=card.id, source_id=s1.id, name="The Hindu", url="https://www.thehindu.com/world/1", trust_tier="1")
+    cs2 = CardSource(id=new_id(), card_id=card.id, source_id=s2.id, name="BBC World", url="https://www.bbc.co.uk/news/world-2", trust_tier="1")
     db.add_all([cs1, cs2])
     db.commit()
 
@@ -255,7 +261,7 @@ def test_editorial_trust_multi_source_distinct_corroboration(db):
     item = items[card.id]
     assert item["is_single_source"] is False
     assert item["corroboration_count"] == 2
-    assert item["verification_type"] == "multi_source"
+    assert item["verification_type"] == "cross_verified"
 
 
 def test_editorial_trust_duplicate_source_names_do_not_inflate_corroboration(db):
@@ -275,19 +281,23 @@ def test_editorial_trust_duplicate_source_names_do_not_inflate_corroboration(db)
     db.add_all([sc, card, s])
     db.flush()
 
-    cs1 = CardSource(id=new_id(), card_id=card.id, source_id=s.id, name="The Times of India", url="https://news.google.com/a", trust_tier="2")
-    cs2 = CardSource(id=new_id(), card_id=card.id, source_id=s.id, name="The Times of India", url="https://news.google.com/b", trust_tier="2")
+    cs1 = CardSource(id=new_id(), card_id=card.id, source_id=s.id, name="The Times of India", url="https://timesofindia.indiatimes.com/business/a", trust_tier="2")
+    cs2 = CardSource(id=new_id(), card_id=card.id, source_id=s.id, name="The Times of India", url="https://timesofindia.indiatimes.com/business/b", trust_tier="2")
     db.add_all([cs1, cs2])
     db.commit()
 
     resp = client.get("/feed?categories=business")
     assert resp.status_code == 200
     items = {i["id"]: i for i in resp.json()["items"]}
-    item = items[card.id]
+    # Duplicate publisher cannot satisfy two-independent-sources rule -> withheld from public feed
+    assert card.id not in items
+
+    from app.routers.feed import _to_out
+    out = _to_out(card)
     # Despite 2 CardSource rows, distinct publisher count is 1
-    assert item["corroboration_count"] == 1
-    assert item["is_single_source"] is True
-    assert item["verification_type"] == "single_source"
+    assert out.corroboration_count == 1
+    assert out.is_single_source is True
+    assert out.verification_type == "single_source"
 
 
 def test_editorial_trust_unresolved_sentinel_does_not_corroborate(db):
@@ -315,9 +325,13 @@ def test_editorial_trust_unresolved_sentinel_does_not_corroborate(db):
     resp = client.get("/feed?categories=national")
     assert resp.status_code == 200
     items = {i["id"]: i for i in resp.json()["items"]}
-    item = items[card.id]
+    # One authentic source + one unresolved sentinel = 1 independent source -> withheld from public feed
+    assert card.id not in items
+
+    from app.routers.feed import _to_out
+    out = _to_out(card)
     # Unresolved sentinel is excluded from corroborating publishers
-    assert item["corroboration_count"] == 1
-    assert item["is_single_source"] is True
-    assert item["verification_type"] == "single_source"
+    assert out.corroboration_count == 1
+    assert out.is_single_source is True
+    assert out.verification_type == "single_source"
 

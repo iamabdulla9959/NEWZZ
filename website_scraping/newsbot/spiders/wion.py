@@ -47,7 +47,13 @@ class WionSpider(scrapy.Spider):
             or ""
         )
         item["title"] = title.strip()
-        item["link"] = response.url
+        canonical = (
+            response.css("link[rel='canonical']::attr(href)").get()
+            or response.css("meta[property='og:url']::attr(content)").get()
+            or response.url
+        )
+        item["link"] = canonical.strip()
+        item["canonical_url"] = canonical.strip()
 
         # Summary / Description
         summary = (
@@ -69,12 +75,20 @@ class WionSpider(scrapy.Spider):
         )
         item["author"] = author.strip()
 
-        # Publication date
+        # Primary image
+        image_url = (
+            response.css("meta[property='og:image']::attr(content)").get()
+            or response.css("meta[name='twitter:image']::attr(content)").get()
+            or ""
+        )
+        item["image_url"] = image_url.strip() or None
+
+        # Publication date (strictly preserve authentic source timestamp; never fabricate now())
         pub_date = (
             response.css("meta[property='article:published_time']::attr(content)").get()
-            or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            or ""
         )
-        item["published_date"] = pub_date.strip()
+        item["published_date"] = pub_date.strip() or None
 
         item["source"] = "WION News"
         item["fetched_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

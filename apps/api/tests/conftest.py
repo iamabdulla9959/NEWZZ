@@ -3,7 +3,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = ROOT / "test.db"
-os.environ["DATABASE_URL"] = "sqlite:///" + DB.as_posix()
+os.environ["DATABASE_URL"] = os.getenv("NEWZZ_TEST_DATABASE_URL", "sqlite:///" + DB.as_posix())
 os.environ.setdefault("ADMIN_API_KEY", "change-me-local-only")
 
 import pytest
@@ -31,13 +31,25 @@ def migrated_db():
 @pytest.fixture()
 def db() -> Session:
     session = SessionLocal()
-    for table in reversed(Base.metadata.sorted_tables):
-        session.execute(table.delete())
-    session.commit()
+    try:
+        for table in reversed(Base.metadata.sorted_tables):
+            if table.name == "editorial_history":
+                continue
+            session.execute(table.delete())
+        session.commit()
+    except Exception:
+        session.rollback()
+        session.close()
+        raise
     try:
         yield session
     finally:
-        for table in reversed(Base.metadata.sorted_tables):
-            session.execute(table.delete())
-        session.commit()
-        session.close()
+        try:
+            session.rollback()
+            for table in reversed(Base.metadata.sorted_tables):
+                if table.name == "editorial_history":
+                    continue
+                session.execute(table.delete())
+            session.commit()
+        finally:
+            session.close()

@@ -11,7 +11,7 @@ NEWSPIDER_MODULE = "newsbot.spiders"
 ROBOTSTXT_OBEY = True
 
 # Identify your crawler clearly to the site operator
-USER_AGENT = "LocalSecurityLabBot/1.0 (+http://localhost/bot-policy)"
+USER_AGENT = "NEWZZCrawler/1.0 (+https://newzz.netlify.app/contact.html; respects robots.txt)"
 
 # Polite concurrency and pacing
 DOWNLOAD_DELAY = 2.0

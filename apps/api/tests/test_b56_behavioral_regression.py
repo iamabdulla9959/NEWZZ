@@ -47,7 +47,8 @@ def test_b56_1_legacy_synthetic_and_seed_cards_excluded(db: Session):
 def test_b56_2_authentic_records_retained(db: Session):
     """2. Authentic records with approved provenance tags are included in GET /feed."""
     sc = StoryCluster(id=new_id(), title_hint="Authentic Cluster", eligible=True)
-    src = Source(id=new_id(), name="BBC News", category="national", trust_tier="1")
+    src1 = Source(id=new_id(), name="BBC News", category="national", trust_tier="1")
+    src2 = Source(id=new_id(), name="Reuters", category="national", trust_tier="1")
     card_live = Card(
         id=new_id(),
         cluster_id=sc.id,
@@ -59,9 +60,12 @@ def test_b56_2_authentic_records_retained(db: Session):
         content_type="NEWS",
         published_at=datetime.now(timezone.utc),
     )
-    db.add_all([sc, src, card_live])
+    db.add_all([sc, src1, src2, card_live])
     db.flush()
-    db.add(CardSource(id=new_id(), card_id=card_live.id, source_id=src.id, name="BBC News", url="https://bbc.com/news/1", trust_tier="1"))
+    db.add_all([
+        CardSource(id=new_id(), card_id=card_live.id, source_id=src1.id, name="BBC News", url="https://bbc.com/news/1", trust_tier="1"),
+        CardSource(id=new_id(), card_id=card_live.id, source_id=src2.id, name="Reuters", url="https://reuters.com/news/1", trust_tier="1"),
+    ])
     db.commit()
 
     resp = client.get("/feed?limit=50")
@@ -240,7 +244,8 @@ def test_b56_10_new_development_preserves_latest_independent_date():
 def test_b56_12_feed_sources_and_detail_sources_agree(db: Session):
     """14 & 18. Card sources match between GET /feed and GET /card/{id}/sources."""
     sc = StoryCluster(id=new_id(), title_hint="Sources Consistency", eligible=True)
-    src = Source(id=new_id(), name="Reuters", category="national", trust_tier="1")
+    src1 = Source(id=new_id(), name="Reuters", category="national", trust_tier="1")
+    src2 = Source(id=new_id(), name="The Hindu", category="national", trust_tier="1")
     card = Card(
         id=new_id(),
         cluster_id=sc.id,
@@ -252,24 +257,29 @@ def test_b56_12_feed_sources_and_detail_sources_agree(db: Session):
         content_type="NEWS",
         published_at=datetime.now(timezone.utc),
     )
-    db.add_all([sc, src, card])
+    db.add_all([sc, src1, src2, card])
     db.flush()
-    c_src = CardSource(id=new_id(), card_id=card.id, source_id=src.id, name="Reuters", url="https://reuters.com/consistent", trust_tier="1")
-    db.add(c_src)
+    c_src1 = CardSource(id=new_id(), card_id=card.id, source_id=src1.id, name="Reuters", url="https://reuters.com/consistent", trust_tier="1")
+    c_src2 = CardSource(id=new_id(), card_id=card.id, source_id=src2.id, name="The Hindu", url="https://thehindu.com/consistent", trust_tier="1")
+    db.add_all([c_src1, c_src2])
     db.commit()
 
     # Query /feed
     feed_resp = client.get("/feed?limit=50")
     assert feed_resp.status_code == 200
     feed_card = next(i for i in feed_resp.json()["items"] if i["id"] == card.id)
-    assert len(feed_card["sources"]) == 1
-    assert feed_card["sources"][0]["name"] == "Reuters"
-    assert feed_card["sources"][0]["url"] == "https://reuters.com/consistent"
+    assert len(feed_card["sources"]) == 2
+    assert [(s["name"], s["url"]) for s in feed_card["sources"]] == [
+        ("Reuters", "https://reuters.com/consistent"),
+        ("The Hindu", "https://thehindu.com/consistent"),
+    ]
 
     # Query /card/{card_id}/sources
     detail_resp = client.get(f"/card/{card.id}/sources")
     assert detail_resp.status_code == 200
     detail_sources = detail_resp.json()
-    assert len(detail_sources) == 1
-    assert detail_sources[0]["name"] == "Reuters"
-    assert detail_sources[0]["url"] == "https://reuters.com/consistent"
+    assert len(detail_sources) == 2
+    assert [(s["name"], s["url"]) for s in detail_sources] == [
+        ("Reuters", "https://reuters.com/consistent"),
+        ("The Hindu", "https://thehindu.com/consistent"),
+    ]

@@ -9,7 +9,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.models import Article, Source, WorkerRun, new_id
-from worker.ingest import parse_datetime, process_and_translate_text
+from worker.ingest import canonicalize_article_category, parse_datetime, process_and_translate_text, validate_source_url
 from worker.llm import LLMClient
 from worker.credit_budget import NEWSDATA_DAILY_CREDIT_BUDGET, get_daily_provider_credits
 
@@ -173,9 +173,9 @@ def ingest_newsdata_source(
 
     created = 0
     for item in items:
-        url = (item.get("link") or "").strip()
+        valid_url, url = validate_source_url(str(item.get("link") or ""))
         title = (item.get("title") or "").strip()
-        if not url or not title:
+        if not valid_url or not url or not title:
             continue
 
         # De-duplicate by URL
@@ -200,6 +200,10 @@ def ingest_newsdata_source(
         )
         translated_text = raw_for_clustering if orig_lang != "en" else None
 
+        from worker.verify import extract_wire_attribution
+        wire = extract_wire_attribution(f"{title} {raw_content}")
+        normalized_cat = canonicalize_article_category(source.category)
+
         db.add(
             Article(
                 id=new_id(),
@@ -211,10 +215,11 @@ def ingest_newsdata_source(
                 translated_text=translated_text,
                 original_language=orig_lang,
                 translation_confidence=conf,
-                category=source.category,
+                category=normalized_cat,
                 state=source.region,
                 district=source.district,
                 published_at=published,
+                wire_attribution=wire,
             )
         )
         created += 1

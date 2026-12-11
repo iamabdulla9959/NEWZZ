@@ -1,12 +1,9 @@
 // NEWZZ Service Worker - Offline First Architecture
-const CACHE_NAME = 'newzz-cache-v1';
+const CACHE_NAME = 'newzz-cache-v3';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
-  '/app.js',
-  '/style.css',
   '/manifest.json',
-  '/feed.json',
   '/icons/icon-192.png',
   '/icons/icon-512.png'
 ];
@@ -39,23 +36,15 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const requestUrl = new URL(event.request.url);
 
-  // 1. Dynamic News Feed requests: Network first, fallback to offline cache
-  if (requestUrl.pathname.includes('/feed') || requestUrl.pathname.endsWith('feed.json')) {
+  // 1. Dynamic News Feed requests: network only; never replay stale news as current.
+  if (requestUrl.pathname === '/feed' || requestUrl.pathname === '/api/feed') {
     event.respondWith(
       fetch(event.request)
-        .then((networkResponse) => {
-          if (networkResponse && networkResponse.status === 200) {
-            const responseClone = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(event.request, responseClone);
-            });
-          }
-          return networkResponse;
-        })
+        .then((networkResponse) => networkResponse)
         .catch(() => {
-          return caches.match(event.request).then((cachedResponse) => {
-            if (cachedResponse) return cachedResponse;
-            return caches.match('/feed.json');
+          return new Response(JSON.stringify({ status: 'unavailable', items: [] }), {
+            status: 503,
+            headers: { 'Content-Type': 'application/json; charset=utf-8' }
           });
         })
     );
@@ -120,3 +109,4 @@ self.addEventListener('notificationclick', (event) => {
     })
   );
 });
+

@@ -9,7 +9,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.models import Article, Source, new_id
-from worker.ingest import parse_datetime, process_and_translate_text
+from worker.ingest import canonicalize_article_category, parse_datetime, process_and_translate_text, validate_source_url
 from worker.llm import LLMClient
 from worker.credit_budget import CURRENT_DAILY_CREDIT_BUDGET, get_daily_provider_credits
 
@@ -104,9 +104,9 @@ def ingest_currents_source(
     )
     created = 0
     for item in items:
-        url = str(item.get("url") or "").strip()
+        valid_url, url = validate_source_url(str(item.get("url") or ""))
         title = str(item.get("title") or "").strip()
-        if not url or not title:
+        if not valid_url or not url or not title:
             continue
         if db.query(Article).filter(Article.url == url).one_or_none():
             continue
@@ -117,6 +117,9 @@ def ingest_currents_source(
             raw_text=raw_content,
             llm=llm,
         )
+        from worker.verify import extract_wire_attribution
+        wire = extract_wire_attribution(f"{title} {raw_content}")
+        normalized_cat = canonicalize_article_category(source.category)
         db.add(
             Article(
                 id=new_id(),
@@ -128,10 +131,11 @@ def ingest_currents_source(
                 translated_text=raw_for_clustering if original_language != "en" else None,
                 original_language=original_language,
                 translation_confidence=confidence,
-                category=source.category,
+                category=normalized_cat,
                 state=source.region,
                 district=source.district,
                 published_at=parse_datetime(item.get("published")),
+                wire_attribution=wire,
             )
         )
         created += 1

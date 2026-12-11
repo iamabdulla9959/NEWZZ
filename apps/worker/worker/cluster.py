@@ -7,7 +7,7 @@ from typing import Any
 
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.models import Article, FilteredOutAudit, StoryCluster, new_id
@@ -93,8 +93,29 @@ def compute_vector_similarity(
     Uses pgvector's cosine_distance operator on Postgres if embeddings exist.
     Falls back to sklearn TF-IDF cosine similarity on SQLite (or if embeddings missing).
     """
+    from worker.source_permissions import is_action_permitted
+
+    a_src = getattr(article, "source", None)
+    c_src = getattr(candidate, "source", None)
+    embeddings_permitted = is_action_permitted(
+        "embeddings",
+        source_id=article.source_id,
+        source_name=getattr(a_src, "name", None),
+        url=article.url,
+        rss_url=getattr(a_src, "rss_url", None),
+        source_type=getattr(a_src, "source_type", None),
+    ) and is_action_permitted(
+        "embeddings",
+        source_id=candidate.source_id,
+        source_name=getattr(c_src, "name", None),
+        url=candidate.url,
+        rss_url=getattr(c_src, "rss_url", None),
+        source_type=getattr(c_src, "source_type", None),
+    )
+
     if (
-        is_postgres(db)
+        embeddings_permitted
+        and is_postgres(db)
         and article.embedding is not None
         and candidate.embedding is not None
     ):
@@ -137,11 +158,19 @@ def query_candidate_articles(
     )
 
     if category:
-        query = query.filter(Article.category == category)
+        from worker.ingest import canonicalize_article_category
+
+        canon_cat = canonicalize_article_category(category)
+        cat_equiv = {canon_cat, category.strip().lower()}
+        if canon_cat == "tech":
+            cat_equiv.add("technology")
+        elif canon_cat == "international":
+            cat_equiv.update({"world", "global"})
+        query = query.filter(func.lower(Article.category).in_(list(cat_equiv)))
     if state:
-        query = query.filter(Article.state == state)
+        query = query.filter(func.lower(Article.state) == state.strip().lower())
     if district:
-        query = query.filter(Article.district == district)
+        query = query.filter(func.lower(Article.district) == district.strip().lower())
 
     # Published/ingested within last 24 hours
     query = query.filter(

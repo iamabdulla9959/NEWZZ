@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'api/news_service.dart';
 import 'screens/news_feed_screen.dart';
 import 'screens/landing_onboarding_screen.dart';
 import 'core/theme/app_theme.dart';
@@ -14,7 +15,8 @@ void main() async {
 
 class MyApp extends StatelessWidget {
   final bool hasCompletedOnboarding;
-  const MyApp({super.key, this.hasCompletedOnboarding = false});
+  final NewsService? newsService;
+  const MyApp({super.key, this.hasCompletedOnboarding = false, this.newsService});
 
   @override
   Widget build(BuildContext context) {
@@ -27,7 +29,9 @@ class MyApp extends StatelessWidget {
           theme: AppTheme.lightTheme,
           darkTheme: AppTheme.darkTheme,
           themeMode: currentMode,
-          home: hasCompletedOnboarding ? const NewsFeedScreen() : const LandingOnboardingScreen(),
+          home: hasCompletedOnboarding
+              ? NewsFeedScreen(newsService: newsService)
+              : LandingOnboardingScreen(newsService: newsService),
         );
       },
     );

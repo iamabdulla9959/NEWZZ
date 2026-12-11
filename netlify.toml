@@ -4,6 +4,12 @@
 # API proxy rule (routes /api/* to Render backend)
 # MUST be placed before the SPA wildcard rule
 [[redirects]]
+  from = "/feed.json"
+  to = "/api/feed?limit=50"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/*"
   to = "https://newzz-5e19.onrender.com/:splat"
   status = 200
@@ -32,7 +38,7 @@
     Access-Control-Allow-Origin = "*"
 
 [[headers]]
-  for = "/app.js"
+  for = "/index.html"
   [headers.values]
     Cache-Control = "no-cache, no-store, must-revalidate"
     Access-Control-Allow-Origin = "*"

@@ -232,6 +232,18 @@ def test_recovery_factual_judge_rejection(db: Session):
                     "content_type": "NEWS",
                     "key_facts": ["Voting on Nov 10", "500 reported casualties in peaceful state."],
                     "conflicts": [],
+                        "summary_sections": {
+                            "what_happened": "The Election Commission announced voting.",
+                            "who_involved": "The Election Commission.",
+                            "when_where": "Voting is scheduled for Nov 10.",
+                            "why": "",
+                            "important_details": "",
+                            "what_next": "",
+                            "who_affected": "",
+                            "impact": "",
+                            "why_it_matters": "",
+                            "unknown": "",
+                        },
                 }
             return {
                 "consistent": False,

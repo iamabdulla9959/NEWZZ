@@ -26,13 +26,10 @@ COPY scripts/ scripts/
 COPY website_scraping/ website_scraping/
 COPY start.sh start.sh
 COPY worker_start.sh worker_start.sh
-COPY newsreels.db newsreels.db
 RUN sed -i 's/\r$//' start.sh worker_start.sh && chmod +x start.sh worker_start.sh
 
 ENV PORT=8000 \
-    DATABASE_URL=sqlite:///newsreels.db \
-    ALLOW_SQLITE_PROD=true \
-    CORS_ORIGINS=*
+    APP_ENV=production
 
 EXPOSE 8000
 

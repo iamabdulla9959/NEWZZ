@@ -1,12 +1,23 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models/card.dart';
 import '../core/utils/text_sanitizer.dart';
 
 class NewsCard extends StatelessWidget {
   final CardOut card;
   final VoidCallback onTap;
+  final bool isBookmarked;
+  final VoidCallback? onToggleBookmark;
+  final bool showOriginal;
 
-  const NewsCard({super.key, required this.card, required this.onTap});
+  const NewsCard({
+    super.key,
+    required this.card,
+    required this.onTap,
+    this.isBookmarked = false,
+    this.onToggleBookmark,
+    this.showOriginal = false,
+  });
 
   String _getTimeAgo(DateTime? date) {
     if (date == null) return 'Date unavailable';
@@ -94,8 +105,22 @@ class NewsCard extends StatelessWidget {
                   ),
                   Row(
                     children: [
-                      if (card.importanceScore >= 70)
+                      if (onToggleBookmark != null)
+                        IconButton(
+                          icon: Icon(
+                            isBookmarked ? Icons.bookmark : Icons.bookmark_border,
+                            size: 18,
+                            color: isBookmarked ? theme.colorScheme.primary : Colors.grey,
+                          ),
+                          tooltip: isBookmarked ? 'Remove bookmark' : 'Bookmark story',
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          onPressed: onToggleBookmark,
+                        ),
+                      if (card.importanceScore >= 70) ...[
+                        const SizedBox(width: 4),
                         Icon(Icons.local_fire_department, color: theme.colorScheme.primary, size: 16),
+                      ],
                       const SizedBox(width: 4),
                       Text(
                         _getTimeAgo(card.publishedAt),
@@ -108,24 +133,93 @@ class NewsCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 12),
-              Text(
-                card.headline,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
-                  height: 1.3,
-                  color: isDark ? Colors.white : const Color(0xFF111111),
+              if (card.imageUrl != null &&
+                  card.imageUrl!.isNotEmpty &&
+                  card.imageAuthor != null &&
+                  card.imageAuthorUrl != null) ...[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.network(
+                    card.imageUrl!,
+                    height: 150,
+                    width: double.infinity,
+                    fit: BoxFit.cover,
+                    errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      card.imageCaption ?? 'Illustrative image',
+                      style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                    const Text('•', style: TextStyle(fontSize: 11)),
+                    InkWell(
+                      onTap: () => launchUrl(Uri.parse(card.imageAuthorUrl!), mode: LaunchMode.externalApplication),
+                      child: Text(
+                        'Photo by ${card.imageAuthor}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.primary,
+                          decoration: TextDecoration.underline,
+                        ),
+                      ),
+                    ),
+                    if (card.imageSourceUrl != null)
+                      InkWell(
+                        onTap: () => launchUrl(Uri.parse(card.imageSourceUrl!), mode: LaunchMode.externalApplication),
+                        child: Text(
+                          'on ${card.imageSourceName ?? 'Unsplash'}',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.primary,
+                            decoration: TextDecoration.underline,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+              ],
+              Directionality(
+                textDirection: (!showOriginal && card.hasTranslation && card.rtl)
+                    ? TextDirection.rtl
+                    : TextDirection.ltr,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      card.effectiveHeadline(forceOriginal: showOriginal),
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                        height: 1.3,
+                        color: isDark ? Colors.white : const Color(0xFF111111),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      TextSanitizer.cleanSummary(
+                        card.effectiveHeadline(forceOriginal: showOriginal),
+                        card.effectiveSummary(forceOriginal: showOriginal),
+                      ),
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF4B5563),
+                        height: 1.45,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 8),
-              Text(
-                TextSanitizer.cleanSummary(card.headline, card.summary),
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF4B5563),
-                  height: 1.45,
+              if (card.translationStatus == 'unavailable' && (card.translationLanguage ?? 'en') != 'en') ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Translation unavailable — showing original English',
+                  style: theme.textTheme.labelSmall?.copyWith(color: Colors.amber.shade700),
                 ),
-              ),
+              ],
               const SizedBox(height: 16),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,

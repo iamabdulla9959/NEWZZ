@@ -1,9 +1,5 @@
-import asyncio
 import logging
-import subprocess
 import sys
-import threading
-import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -14,84 +10,71 @@ _repo_root = Path(__file__).resolve().parents[3]
 if str(_repo_root) not in sys.path:
     sys.path.insert(0, str(_repo_root))
 
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query
+from dotenv import load_dotenv
+load_dotenv(_repo_root / ".env")
+
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
-from app.config import settings
+from app.config import settings, validate_production_configuration
 from app.db import engine, get_db
 from app.models import Base, IngestionRequest
-from app.coordination import (
-    check_trigger_rate_limit_and_concurrency,
-    create_ingestion_request,
-    atomic_create_ingestion_request_if_allowed,
-)
+from app.coordination import atomic_create_ingestion_request_if_allowed
 from sqlalchemy.orm import Session
 from app.models import Base
 from app.routers.admin import router as admin_router
 from app.routers.feed import router as feed_router
 from app.routers.location import router as location_router
-
-
-async def _render_self_keepalive():
-    """Background task inside FastAPI to ping itself via public Render URL every 13.5 minutes (810s),
-    ensuring inbound traffic hits Render's reverse proxy and prevents container spin-down."""
-    import asyncio
-    import os
-    import sys
-    import urllib.request
-
-    if "pytest" in sys.modules or os.getenv("TESTING") == "1":
-        return
-
-    keepalive_url = os.getenv("RENDER_EXTERNAL_URL") or os.getenv("RENDER_KEEP_ALIVE_URL") or "https://newzz-5e19.onrender.com"
-    target = f"{keepalive_url.rstrip('/')}/health"
-
-    # Wait 10s after startup before first ping & initial crawl
-    await asyncio.sleep(10)
-    try:
-        from scripts.ingest_real_live_news import fetch_and_build_live_feed
-        logger.info("[SelfKeepAlive] Initiating startup live news crawl...")
-        await asyncio.to_thread(fetch_and_build_live_feed, target_state=None, max_per_feed=15)
-    except Exception as exc:
-        logger.warning("[SelfKeepAlive] Startup live ingest notice: %s", exc)
-
-    while True:
-        try:
-            def _ping():
-                req = urllib.request.Request(target, headers={"User-Agent": "NEWZZ-SelfKeepAlive/1.0"})
-                with urllib.request.urlopen(req, timeout=15) as res:
-                    return res.status
-            status = await asyncio.to_thread(_ping)
-            logger.info("[SelfKeepAlive] Keepalive ping -> %s returned %s", target, status)
-
-            # Automatically refresh live news in background right before 14min sleep threshold
-            from scripts.ingest_real_live_news import fetch_and_build_live_feed
-            await asyncio.to_thread(fetch_and_build_live_feed, target_state=None, max_per_feed=10)
-        except Exception as exc:
-            logger.debug("[SelfKeepAlive] Keepalive ping notice for %s: %s", target, exc)
-        await asyncio.sleep(810)  # 13.5 minutes (safely before Render's 15-minute sleep threshold)
+from app.routers.translate import router as translate_router
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Production schema is authoritatively managed by Alembic migrations (start.sh).
     # Skip create_all() in production to eliminate redundant startup DDL network latency.
-    try:
-        Base.metadata.create_all(bind=engine)
-    except Exception as exc:
-        logger.warning("Table initialization notice: %s", exc)
+    is_prod = (settings.app_env or "").lower() == "production"
+    if is_prod:
+        validate_production_configuration(
+            database_url=settings.database_url,
+            admin_api_key=settings.admin_api_key,
+            cors_origins=settings.cors_origins,
+        )
+    else:
+        try:
+            Base.metadata.create_all(bind=engine)
+        except Exception as exc:
+            logger.warning("Table initialization notice: %s", exc)
     
-    keepalive_task = asyncio.create_task(_render_self_keepalive())
-    try:
-        yield
-    finally:
-        if keepalive_task:
-            keepalive_task.cancel()
+    # API startup performs no polling, LLM work, or scheduler setup. The worker
+    # runs independently through apps/worker/worker/main.py.
+    yield
 
 
 app = FastAPI(title="NEWZZ API", version="0.1.0", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def limit_translation_batch_body(request, call_next):
+    """Cap batch request bodies even when callers add ignored JSON properties."""
+    if request.method != "POST" or request.url.path != "/translate/batch":
+        return await call_next(request)
+    body = await request.body()
+    if len(body) > 16 * 1024:
+        return JSONResponse(status_code=413, content={"detail": "Translation request is too large"})
+
+    sent = False
+    async def replay_body():
+        nonlocal sent
+        if sent:
+            return {"type": "http.disconnect"}
+        sent = True
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    request._receive = replay_body
+    return await call_next(request)
 
 _cors_origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
 
@@ -106,13 +89,8 @@ app.add_middleware(
 app.include_router(feed_router)
 app.include_router(admin_router)
 app.include_router(location_router)
+app.include_router(translate_router)
 
-
-
-_ingestion_lock = threading.Lock()
-_ingestion_running = False
-_last_trigger_time: float = 0.0
-TRIGGER_COOLDOWN_SECONDS: float = 10.0
 
 
 def require_ingestion_auth(
@@ -220,23 +198,23 @@ def get_crawl_status(
         "result_summary": req.result_summary,
     }
 
-@app.api_route("/feed/refresh", methods=["POST", "GET"])
+@app.post("/feed/refresh")
 def refresh_live_feed(
-    background_tasks: BackgroundTasks,
-    state: str | None = Query(default=None),
     db: Session = Depends(get_db),
+    auth_token: str = Depends(require_ingestion_auth),
 ) -> dict:
-    """Public rate-friendly endpoint for client reload button to trigger fresh live dispatches."""
-    try:
-        from scripts.ingest_real_live_news import fetch_and_build_live_feed
-        # Run targeted live ingest for requested state + national in background
-        background_tasks.add_task(fetch_and_build_live_feed, target_state=state, max_per_feed=15)
-    except Exception as exc:
-        logger.warning("Background live feed sync schedule warning: %s", exc)
-
+    """Queue authenticated refresh work for the independent ingestion worker."""
+    req, reason, remaining = atomic_create_ingestion_request_if_allowed(
+        db, cooldown_seconds=settings.crawl_cooldown_seconds, trigger_origin="manual_api"
+    )
+    if req is None:
+        if reason == "rate_limited":
+            raise HTTPException(status_code=429, detail=f"Rate limit exceeded: trigger cooling down ({remaining}s remaining)")
+        raise HTTPException(status_code=409, detail="Ingestion job is already running")
     return {
-        "status": "ok",
-        "message": f"Live feed refresh task scheduled for {state or 'National'}",
+        "status": "pending",
+        "request_id": req.id,
+        "message": "Refresh queued for worker execution",
     }
 
 
@@ -246,16 +224,32 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.get("/feed.json", include_in_schema=False)
+def retired_static_feed() -> dict[str, str]:
+    """Prevent clients from consuming a stale precomputed JSON snapshot."""
+    raise HTTPException(status_code=410, detail="Static feed retired; use /feed")
+
+
 @app.get("/ready")
 def ready() -> dict:
     """Readiness probe: verifies database connectivity and schema migration status."""
     try:
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
+
+        alembic_config = Config(str(_repo_root / "apps" / "api" / "alembic.ini"))
+        expected_version = ScriptDirectory.from_config(alembic_config).get_current_head()
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
             res = conn.execute(text("SELECT version_num FROM alembic_version")).fetchone()
             if not res or not res[0]:
                 raise HTTPException(status_code=503, detail="Database schema uninitialized: missing alembic_version")
             migration_ver = res[0]
+            if migration_ver != expected_version:
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"Database schema requires migration to {expected_version}",
+                )
     except HTTPException:
         raise
     except Exception as exc:
@@ -267,6 +261,7 @@ def ready() -> dict:
         "status": "ok",
         "database": "ok",
         "migration_version": migration_ver,
+        "expected_migration_version": expected_version,
         "geocoder_provider": provider,
     }
 
@@ -293,7 +288,8 @@ def health_ingestion() -> dict:
     try:
         db = SessionLocal()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Database connection error: {exc}")
+        logger.error("Ingestion health database connection failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Database unavailable")
 
     try:
         latest = db.query(WorkerRun).order_by(WorkerRun.timestamp.desc()).first()

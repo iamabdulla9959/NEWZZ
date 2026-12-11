@@ -170,6 +170,8 @@ def test_10_feed_serialization_preserving_real_source_date(db):
     exact_pub = datetime(2026, 8, 20, 14, 30, 0, tzinfo=timezone.utc)
 
     sc = StoryCluster(id=new_id(), title_hint="Exact Serialization Test", eligible=True)
+    s1 = Source(id=new_id(), name="The Hindu", category="national", trust_tier="1")
+    s2 = Source(id=new_id(), name="Reuters", category="national", trust_tier="1")
     card = Card(
         id=new_id(),
         cluster_id=sc.id,
@@ -181,7 +183,12 @@ def test_10_feed_serialization_preserving_real_source_date(db):
         content_type="NEWS",
         created_by="live_pipeline",
     )
-    db.add_all([sc, card])
+    db.add_all([sc, s1, s2, card])
+    db.flush()
+    db.add_all([
+        CardSource(id=new_id(), card_id=card.id, source_id=s1.id, name="The Hindu", url="https://www.thehindu.com/story-1", trust_tier="1"),
+        CardSource(id=new_id(), card_id=card.id, source_id=s2.id, name="Reuters", url="https://www.reuters.com/story-1", trust_tier="1"),
+    ])
     db.commit()
 
     resp = client.get("/feed?limit=50")

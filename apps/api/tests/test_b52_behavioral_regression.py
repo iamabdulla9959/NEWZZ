@@ -16,6 +16,8 @@ def test_b52_1_admin_approval_preserves_original_source_published_at(db):
     """1 & 2. Admin approval via POST /admin/review/{id}/approve preserves original source published_at and stores newzz_published_at separately."""
     orig_pub = datetime(2026, 8, 15, 10, 0, 0, tzinfo=timezone.utc)
     sc = StoryCluster(id=new_id(), title_hint="Admin Test Story", eligible=True)
+    s1 = Source(id=new_id(), name="The Hindu", category="national", trust_tier="1")
+    s2 = Source(id=new_id(), name="Reuters", category="national", trust_tier="1")
     card = Card(
         id=new_id(),
         cluster_id=sc.id,
@@ -26,6 +28,12 @@ def test_b52_1_admin_approval_preserves_original_source_published_at(db):
         published_at=orig_pub,
         created_at=datetime.now(timezone.utc),
     )
+    db.add_all([sc, s1, s2, card])
+    db.flush()
+    db.add_all([
+        CardSource(id=new_id(), card_id=card.id, source_id=s1.id, name="The Hindu", url="https://www.thehindu.com/admin-1", trust_tier="1"),
+        CardSource(id=new_id(), card_id=card.id, source_id=s2.id, name="Reuters", url="https://www.reuters.com/admin-1", trust_tier="1"),
+    ])
     rq = ReviewQueueItem(
         id=new_id(),
         card_id=card.id,
@@ -33,7 +41,7 @@ def test_b52_1_admin_approval_preserves_original_source_published_at(db):
         source_excerpts="Excerpt...",
         status="pending",
     )
-    db.add_all([sc, card, rq])
+    db.add(rq)
     db.commit()
 
     headers = {"X-Admin-Key": settings.admin_api_key}
@@ -175,7 +183,9 @@ def test_b52_10_seed_cards_excluded_from_public_feed(db):
 
 
 def test_b52_12_published_status_does_not_imply_verified(db):
-    """12. Published card with single source is output with verification_type='single_source' and is_single_source=True."""
+    """12. Single-source card with legacy verification_type='cross_verified' is excluded from /feed and downgraded on serialization."""
+    from app.routers.feed import _to_out
+
     sc = StoryCluster(id=new_id(), title_hint="Single Source Test", eligible=True)
     card = Card(
         id=new_id(),
@@ -198,10 +208,13 @@ def test_b52_12_published_status_does_not_imply_verified(db):
     assert resp.status_code == 200
     items = resp.json().get("items", [])
     matched = next((i for i in items if i["id"] == card.id), None)
-    assert matched is not None
-    assert matched["is_single_source"] is True
-    assert matched["verification_type"] == "single_source"
-    assert matched["verification_type"] != "cross_verified"
+    assert matched is None
+
+    serialized = _to_out(card)
+    assert serialized.verified_status == "pending_review"
+    assert serialized.is_single_source is True
+    assert serialized.verification_type == "single_source"
+    assert serialized.verification_type != "cross_verified"
 
 
 def test_b52_13_feed_serialization_preserves_newzz_published_at(db):
@@ -210,6 +223,8 @@ def test_b52_13_feed_serialization_preserves_newzz_published_at(db):
     newzz_pub = datetime(2026, 11, 8, 12, 0, 0, tzinfo=timezone.utc)
 
     sc = StoryCluster(id=new_id(), title_hint="Serialization Integrity", eligible=True)
+    s1 = Source(id=new_id(), name="The Hindu", category="national", trust_tier="1")
+    s2 = Source(id=new_id(), name="Reuters", category="national", trust_tier="1")
     card = Card(
         id=new_id(),
         cluster_id=sc.id,
@@ -222,7 +237,12 @@ def test_b52_13_feed_serialization_preserves_newzz_published_at(db):
         created_by="live_pipeline",
         content_type="NEWS",
     )
-    db.add_all([sc, card])
+    db.add_all([sc, s1, s2, card])
+    db.flush()
+    db.add_all([
+        CardSource(id=new_id(), card_id=card.id, source_id=s1.id, name="The Hindu", url="https://www.thehindu.com/ser-1", trust_tier="1"),
+        CardSource(id=new_id(), card_id=card.id, source_id=s2.id, name="Reuters", url="https://www.reuters.com/ser-1", trust_tier="1"),
+    ])
     db.commit()
 
     resp1 = client.get("/feed?limit=50")

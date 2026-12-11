@@ -40,17 +40,30 @@ class JudgeLLM:
         return {"consistent": True, "issues": []}
 
 
-def test_word_count_fails_independently():
-    result = check_word_count("Example Corp opened a plant.")
+def test_empty_summary_fails_independently():
+    result = check_word_count("")
     assert result.passed is False
-    assert any(r.startswith("word_count:") for r in result.reasons)
+    assert "summary_empty" in result.reasons
 
 
-def test_reel_summary_word_limit_is_180_to_260_words():
-    exactly_180 = " ".join(["fact"] * 180)
-    too_long = " ".join(["fact"] * 261)
+def test_short_source_grounded_summary_is_not_rejected_for_length():
+    summary = (
+        "The district opened a public clinic on Tuesday. The health department said it will serve "
+        "residents from four nearby villages. Staff recruitment is still under way."
+    )
+    result = run_rule_checks(summary)
+    assert result.passed, result.reasons
 
-    assert check_word_count(exactly_180).passed is True
+
+def test_factual_use_of_disaster_is_not_treated_as_opinion():
+    result = run_rule_checks(
+        "Officials issued disaster warnings before the cyclone reached the coast."
+    )
+    assert result.passed, result.reasons
+
+
+def test_unreasonably_long_summary_is_flagged_as_review_signal():
+    too_long = " ".join(["fact"] * 501)
     assert check_word_count(too_long).passed is False
 
 

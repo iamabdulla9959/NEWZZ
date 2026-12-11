@@ -26,7 +26,9 @@ services:
       - key: APP_ENV
         value: production
       - key: CORS_ORIGINS
-        value: "https://newszzzz.netlify.app,http://localhost:3000,http://localhost:8081"
+        value: "https://newszzzz.netlify.app"
+      - key: ADMIN_API_KEY
+        sync: false
       - key: DATABASE_URL
         sync: false
 

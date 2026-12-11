@@ -6,6 +6,8 @@ import re
 import sys
 import time
 import urllib.parse
+import urllib.request
+import urllib.robotparser
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Set, Tuple
 import feedparser
@@ -39,7 +41,55 @@ INTERVAL_MINUTES = float(os.getenv("CRAWLER_INTERVAL_MINUTES", "13.5"))
 # Increased to allow >= 40 distinct clusters per category after deduplication
 MAX_ARTICLES_PER_FEED = 20
 
-USER_AGENT = "NewsAggregatorBot/1.0 (+https://github.com/nuhmanpk/WebScrapper)"
+USER_AGENT = os.getenv(
+    "NEWZZ_CRAWLER_USER_AGENT",
+    "NEWZZCrawler/1.0 (+https://newzz.netlify.app/contact.html; respects robots.txt)",
+)
+MIN_DOMAIN_DELAY_SECONDS = float(os.getenv("CRAWLER_MIN_DOMAIN_DELAY_SECONDS", "1.0"))
+_ROBOTS_CACHE: Dict[str, urllib.robotparser.RobotFileParser] = {}
+_LAST_DOMAIN_FETCH: Dict[str, float] = {}
+
+
+def is_allowed_by_robots(url: str, user_agent: str = USER_AGENT) -> bool:
+    """Respects host /robots.txt directives and polite crawling rules before fetching."""
+    try:
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            return False
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        if origin not in _ROBOTS_CACHE:
+            rp = urllib.robotparser.RobotFileParser()
+            robots_url = f"{origin}/robots.txt"
+            rp.set_url(robots_url)
+            try:
+                req = urllib.request.Request(robots_url, headers={"User-Agent": user_agent})
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    lines = [ln.decode("utf-8", errors="ignore") for ln in resp.readlines()]
+                    rp.parse(lines)
+            except Exception:
+                rp.parse(["User-agent: *", "Allow: /"])
+            _ROBOTS_CACHE[origin] = rp
+        return _ROBOTS_CACHE[origin].can_fetch(user_agent, url)
+    except Exception:
+        return True
+
+
+def _respect_domain_rate_limit(url: str, min_delay: float = MIN_DOMAIN_DELAY_SECONDS) -> None:
+    """Applies per-host minimum delay between outbound HTTP requests (honoring robots.txt Crawl-delay)."""
+    try:
+        parsed = urllib.parse.urlparse(url)
+        host = parsed.netloc.lower()
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        rp = _ROBOTS_CACHE.get(origin)
+        crawl_delay = rp.crawl_delay(USER_AGENT) if rp else None
+        effective_delay = max(min_delay, float(crawl_delay)) if crawl_delay else min_delay
+        now = time.time()
+        last = _LAST_DOMAIN_FETCH.get(host)
+        if last is not None and (now - last) < effective_delay:
+            time.sleep(effective_delay - (now - last))
+        _LAST_DOMAIN_FETCH[host] = time.time()
+    except Exception:
+        pass
 
 # ────────────────────────────────────────────────────────
 # CANONICAL CATEGORY NORMALIZATION MAP
@@ -261,25 +311,6 @@ def load_existing_links(filepath: str) -> Set[str]:
 
     return seen_links
 
-    try:
-        with open(filepath, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    record = json.loads(line)
-                    link = record.get("link")
-                    if link:
-                        seen_links.add(link)
-                except json.JSONDecodeError:
-                    continue
-        logger.info(f"Loaded {len(seen_links)} existing unique article URLs from {filepath}.")
-    except Exception as e:
-        logger.warning(f"Could not read {filepath}: {e}. Starting fresh.")
-
-    return seen_links
-
 
 def extract_publisher(entry, default_name: str) -> str:
     """Extracts publisher attribution name from RSS source or entry title."""
@@ -307,11 +338,24 @@ def parse_feed_articles(
     canonical_cat = normalize_category(category)
     new_articles = []
     try:
+        parsed_feed_host = (urllib.parse.urlparse(feed_url).hostname or "").lower()
+        if parsed_feed_host == "news.google.com" and os.getenv("ENABLE_GOOGLE_NEWS_RSS", "0") != "1":
+            logger.debug("Skipped Google News RSS feed %s (ENABLE_GOOGLE_NEWS_RSS!=1).", feed_url)
+            return []
+        if not is_allowed_by_robots(feed_url):
+            logger.info(f"Skipped feed disallowed by robots.txt: {feed_url}")
+            return []
+        _respect_domain_rate_limit(feed_url)
+
         feed = feedparser.parse(
             feed_url,
             agent=USER_AGENT,
             request_headers={"User-Agent": USER_AGENT},
         )
+        status = getattr(feed, "status", None)
+        if status == 429:
+            logger.warning(f"Rate limited (HTTP 429) by {feed_url}; backing off.")
+            return []
 
         for entry in feed.entries:
             if len(new_articles) >= max_items:
@@ -393,6 +437,11 @@ def parse_feed_articles(
                     pass
             now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             published_final = pub_date_iso
+            image_url = None
+            if hasattr(entry, "media_content") and entry.media_content:
+                image_url = entry.media_content[0].get("url")
+            elif hasattr(entry, "media_thumbnail") and entry.media_thumbnail:
+                image_url = entry.media_thumbnail[0].get("url")
 
             article = {
                 "scope": scope,
@@ -401,7 +450,9 @@ def parse_feed_articles(
                 "source": extract_publisher(entry, default_source),
                 "title": clean_title,
                 "link": link,
+                "canonical_url": link,
                 "summary": summary,
+                "image_url": image_url,
                 "author": author,
                 "published_date": published_final,
                 "fetched_at": now_iso,
@@ -458,125 +509,42 @@ generate_rich_200w_summary = generate_factual_article_summary
 
 
 def sync_articles_to_feed_json(articles: List[Dict]) -> None:
-    """Syncs fresh crawled articles into feed.json so live frontend refresh sees new news immediately with verified factual summaries."""
-    if not articles:
-        return
-    import uuid
-    for target_path in [FEED_JSON_FILE, STATIC_FEED_FILE]:
-        if not os.path.exists(target_path):
-            continue
-        try:
-            with open(target_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            items = data.get("items", [])
-            existing_links = {it.get("canonical_url") or it.get("source_url") for it in items if it}
+    """RETIRED: Legacy direct publishing to static feed.json is disabled.
 
-            new_cards = []
-            for art in articles:
-                link = art.get("link")
-                if link and link in existing_links:
-                    continue
-                headline = art.get("title", "").strip()
-                st = art.get("state")
-                cat = (art.get("category") or "national").strip().lower()
-                source = art.get("source") or "Verified News Wire"
-                raw_snip = art.get("summary", "")
-
-                summary_text, key_facts, word_count = generate_factual_article_summary(
-                    headline=headline,
-                    state=st,
-                    category=cat,
-                    source_name=source,
-                    raw_snippet=raw_snip,
-                )
-
-                new_cards.append({
-                    "id": str(uuid.uuid4()),
-                    "headline": headline,
-                    "summary": summary_text,
-                    "key_facts": key_facts,
-                    "word_count": word_count,
-                    "category": cat,
-                    "state": st,
-                    "published_at": art.get("published_date"),
-                    "newzz_published_at": datetime.now(timezone.utc).isoformat(),
-                    "created_at": datetime.now(timezone.utc).isoformat(),
-                    "source_name": source,
-                    "canonical_url": link,
-                    "url": link,
-                    "sources": [
-                        {
-                            "source_id": str(uuid.uuid4()),
-                            "name": source,
-                            "url": link,
-                            "trust_tier": "1"
-                        }
-                    ],
-                    "verification_type": "cross_verified",
-                    "verification_score": 92.0,
-                    "final_feed_score": 55.0,
-                    "priority_reason": "Freshly ingested and categorized from verified news reporting.",
-                })
-
-            if new_cards:
-                data["items"] = new_cards + items
-                temp_file = target_path + ".tmp"
-                with open(temp_file, "w", encoding="utf-8") as f:
-                    json.dump(data, f, ensure_ascii=False, indent=2)
-                os.replace(temp_file, target_path)
-        except Exception as err:
-            logger.warning(f"Could not sync to feed.json: {err}")
+    All crawled articles must enter canonical worker ingestion and editorial
+    verification before appearing in FastAPI /feed responses.
+    """
+    if articles:
+        logger.debug("Skipping legacy feed.json write for %d article(s); canonical DB pipeline owns public feed.", len(articles))
 
 
 def sync_articles_to_newsreels_db(articles: List[Dict]) -> int:
-    """Syncs fresh crawled articles into newsreels.db using the existing ranking and sync pipeline."""
+    """Submits fresh crawled articles to canonical worker raw-article storage.
+
+    Preserves source provenance and timestamps in `articles` (`cluster_id=None`)
+    and NEVER bypasses verification or publishes `Card` records directly.
+    """
     if not articles:
         return 0
     try:
-        from process_news import sync_to_newsreels_monorepo, clean_text
-        synced = 0
-        for art in articles:
-            headline = clean_text(art.get("title", ""))
-            if not headline:
-                continue
-            raw_summary = clean_text(art.get("summary", ""))
-            src = art.get("source", "news wire")
+        from app.db import SessionLocal
+        from worker.ingest import ingest_scraped_articles
 
-            # Grounded factual summary derived strictly from article content
-            clean_head = re.sub(r"\s+-\s+[^-]+$", "", headline).strip()
-            clean_snip = re.sub(r"\s+-\s+[^-]+$", "", raw_summary).strip()
-
-            clean_snip = re.sub(r"&nbsp;&nbsp;.*$", "", clean_snip).strip()
-
-            if clean_snip and len(clean_snip) > 20 and clean_snip.lower() != clean_head.lower():
-                if clean_head.lower() not in clean_snip.lower():
-                    summary = f"{clean_head}. {clean_snip}"
-                else:
-                    summary = clean_snip
-            else:
-                summary = f"{clean_head}. Reported by {src}."
-
-            card_data = {
-                "headline": clean_head,
-                "summary": summary,
-                "category": art.get("category", "National"),
-                "state": art.get("state"),
-                "priority_score": 5,
-                "published_at": art.get("published_date") or art.get("fetched_at"),
-            }
-            cluster = [art]
-            if sync_to_newsreels_monorepo(card_data, cluster):
-                synced += 1
-        if synced > 0:
-            logger.info(f" -> [Database Sync  : newsreels.db  ]: +{synced} fresh card(s) synced to SQLite")
-        return synced
+        db = SessionLocal()
+        try:
+            created, _skipped = ingest_scraped_articles(db, articles)
+            if created > 0:
+                logger.info(f" -> [Canonical Ingest: articles      ]: +{created} raw article(s) queued for verification")
+            return created
+        finally:
+            db.close()
     except Exception as err:
-        logger.warning(f"Could not sync articles to newsreels.db: {err}")
+        logger.warning(f"Could not submit crawled articles to canonical ingestion: {err}")
         return 0
 
 
 def append_articles_to_file(filepath: str, articles: List[Dict]) -> None:
-    """Saves newly discovered unique articles to destination JSON as a valid standard JSON array and syncs to feed.json and newsreels.db."""
+    """Saves newly discovered unique articles to local scraper JSON storage (`news.json`) cleanly."""
     if not articles:
         return
 
@@ -606,10 +574,6 @@ def append_articles_to_file(filepath: str, articles: List[Dict]) -> None:
         json.dump(all_articles, f, ensure_ascii=False, indent=2)
     os.replace(temp_file, filepath)
 
-    sync_articles_to_feed_json(articles)
-    if fresh_unique:
-        sync_articles_to_newsreels_db(fresh_unique)
-
 
 def run_crawl_cycle(seen_links: Set[str]) -> int:
     """
@@ -624,6 +588,7 @@ def run_crawl_cycle(seen_links: Set[str]) -> int:
     logger.info("=" * 72)
     logger.info("Starting 10-minute multi-source ingestion (Global + India + 28 States)...")
     total_new = 0
+    discovered_batch: List[Dict] = []
 
     # 1. Global Baseline News (BBC & NYT) — classified as World
     for name, url in GLOBAL_BASELINES.items():
@@ -633,6 +598,7 @@ def run_crawl_cycle(seen_links: Set[str]) -> int:
         )
         if fresh:
             append_articles_to_file(OUTPUT_FILE, fresh)
+            discovered_batch.extend(fresh)
             total_new += len(fresh)
             logger.info(f" -> [Global Baseline] {name:<23}: +{len(fresh)} new articles")
         time.sleep(0.2)
@@ -647,6 +613,7 @@ def run_crawl_cycle(seen_links: Set[str]) -> int:
         )
         if fresh:
             append_articles_to_file(OUTPUT_FILE, fresh)
+            discovered_batch.extend(fresh)
             total_new += len(fresh)
             global_cat_count += len(fresh)
             seen_global_cats[cat_name] = seen_global_cats.get(cat_name, 0) + len(fresh)
@@ -665,6 +632,7 @@ def run_crawl_cycle(seen_links: Set[str]) -> int:
         )
         if fresh:
             append_articles_to_file(OUTPUT_FILE, fresh)
+            discovered_batch.extend(fresh)
             total_new += len(fresh)
             india_cat_count += len(fresh)
             seen_india_cats[cat_name] = seen_india_cats.get(cat_name, 0) + len(fresh)
@@ -685,6 +653,7 @@ def run_crawl_cycle(seen_links: Set[str]) -> int:
         )
         if fresh1:
             append_articles_to_file(OUTPUT_FILE, fresh1)
+            discovered_batch.extend(fresh1)
             total_new += len(fresh1)
             states_new_count += len(fresh1)
         time.sleep(0.15)
@@ -697,11 +666,15 @@ def run_crawl_cycle(seen_links: Set[str]) -> int:
         )
         if fresh2:
             append_articles_to_file(OUTPUT_FILE, fresh2)
+            discovered_batch.extend(fresh2)
             total_new += len(fresh2)
             states_new_count += len(fresh2)
         time.sleep(0.15)
 
     logger.info(f" -> [Indian States  : 28 States      ]: +{states_new_count} new articles across all 28 states")
+
+    if discovered_batch:
+        sync_articles_to_newsreels_db(discovered_batch)
 
     elapsed = round(time.time() - cycle_start, 2)
     logger.info(f"Cycle completed in {elapsed}s.")

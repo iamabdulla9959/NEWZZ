@@ -37,6 +37,23 @@ def test_crawl_trigger_rejects_missing_token():
     assert "Administrative credentials required" in response.json()["detail"]
 
 
+def test_manual_feed_refresh_requires_auth_and_post():
+    assert client.get("/feed/refresh").status_code == 404
+    assert client.post("/feed/refresh").status_code == 401
+
+
+def test_manual_feed_refresh_only_queues_worker_job(monkeypatch):
+    from scripts import ingest_real_live_news
+    from unittest.mock import MagicMock
+    expensive_ingest = MagicMock(side_effect=AssertionError("API must not execute ingestion"))
+    monkeypatch.setattr(ingest_real_live_news, "fetch_and_build_live_feed", expensive_ingest)
+    response = client.post("/feed/refresh", headers={"X-Admin-Key": settings.admin_api_key})
+    assert response.status_code == 200
+    assert response.json()["status"] == "pending"
+    assert response.json()["request_id"]
+    expensive_ingest.assert_not_called()
+
+
 def test_crawl_trigger_rejects_invalid_token():
     """Trigger with invalid credentials must return 403 Forbidden."""
     headers = {"Authorization": "Bearer wrong-secret-token"}

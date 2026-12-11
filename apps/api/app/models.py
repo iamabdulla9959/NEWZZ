@@ -40,6 +40,9 @@ class Source(Base):
     trust_tier: Mapped[str] = mapped_column(String(32), nullable=False, default="2")
     source_type: Mapped[str] = mapped_column(String(32), nullable=False, default="rss")
     verified_local_source: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    country_code: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    language_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    independence_group: Mapped[str | None] = mapped_column(String(128), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -190,8 +193,61 @@ class UserPreferences(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     device_id: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     category_order: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    preferred_language: Mapped[str] = mapped_column(String(16), nullable=False, default="en", server_default="en")
+    preferred_state: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class CardTranslation(Base):
+    __tablename__ = "card_translations"
+    __table_args__ = (UniqueConstraint("card_id", "target_language", name="uq_card_translations_card_lang"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    card_id: Mapped[str] = mapped_column(ForeignKey("cards.id", ondelete="CASCADE"), nullable=False)
+    target_language: Mapped[str] = mapped_column(String(16), nullable=False)
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    translated_headline: Mapped[str | None] = mapped_column(Text, nullable=True)
+    translated_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    translated_why: Mapped[str | None] = mapped_column(Text, nullable=True)
+    translated_content: Mapped[str | None] = mapped_column(Text, nullable=True)
+    original_content: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="translated", server_default="translated")
+    validation_passed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    validation_reasons: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class SourceHealth(Base):
+    __tablename__ = "source_health"
+    source_id: Mapped[str] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), primary_key=True)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_article_received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    parse_error: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    average_duration_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    valid_entries: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    current_entries: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    classification: Mapped[str] = mapped_column(String(32), nullable=False, default="unverified")
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class EditorialHistory(Base):
+    __tablename__ = "editorial_history"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    article_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    card_id: Mapped[str | None] = mapped_column(ForeignKey("cards.id"), nullable=True, index=True)
+    event_type: Mapped[str] = mapped_column(String(48), nullable=False)
+    previous_value: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    new_value: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    actor: Mapped[str] = mapped_column(String(128), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    supporting_evidence: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
 
 class IngestionRequest(Base):

@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import logging
 import re
+from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 TRACKING_QUERY_PARAMS = {
@@ -20,6 +21,73 @@ TRACKING_QUERY_PARAMS = {
     "igshid",
     "msclkid",
 }
+
+CANONICAL_ARTICLE_CATEGORIES = {
+    "tech": "tech",
+    "technology": "tech",
+    "world": "international",
+    "world news": "international",
+    "international": "international",
+    "intl": "international",
+    "global": "international",
+    "national": "national",
+    "india": "national",
+    "politics": "politics",
+    "political": "politics",
+    "business": "business",
+    "economy": "business",
+    "finance": "business",
+    "science": "science",
+    "health": "health",
+    "medical": "health",
+    "sports": "sports",
+    "sport": "sports",
+    "entertainment": "entertainment",
+    "environment": "environment",
+    "climate": "environment",
+    "state": "state",
+    "regional": "state",
+    "education": "education",
+    "district": "district",
+    "local": "local",
+}
+
+TIER_1_SCRAPER_DOMAINS = {
+    "bbc.co.uk", "bbc.com", "nytimes.com", "thehindu.com", "timesofindia.indiatimes.com",
+    "indiatimes.com", "indianexpress.com", "ndtv.com", "reuters.com", "reutersagency.com",
+    "apnews.com", "bloomberg.com", "newsonair.gov.in", "pib.gov.in", "aljazeera.com",
+}
+
+TIER_2_SCRAPER_DOMAINS = {
+    "wionews.com", "hindustantimes.com", "livemint.com", "economictimes.indiatimes.com",
+    "deccanherald.com", "deccanchronicle.com", "theguardian.com", "techcrunch.com",
+    "theverge.com", "nature.com", "sciencedaily.com", "telanganatoday.com", "oneindia.com",
+}
+
+
+def canonicalize_article_category(raw: str | None, default: str = "national") -> str:
+    """Normalizes category variants across RSS, APIs, and web scraping into one canonical lowercase key."""
+    if not raw or not str(raw).strip():
+        return default
+    lowered = str(raw).strip().lower()
+    return CANONICAL_ARTICLE_CATEGORIES.get(lowered, lowered)
+
+
+def validate_source_url(url: str | None) -> tuple[bool, str]:
+    """Validates that an article source URL uses http/https and includes a valid host, returning normalized URL."""
+    if not url or not str(url).strip():
+        return False, ""
+    raw = str(url).strip()
+    try:
+        parsed = urlparse(raw)
+        if parsed.scheme.lower() not in ("http", "https"):
+            return False, ""
+        host = (parsed.hostname or "").strip().lower()
+        if not host or ("." not in host and host not in ("localhost",)):
+            return False, ""
+        return True, normalize_article_url(raw)
+    except Exception:
+        return False, ""
 
 
 def normalize_article_url(url: str) -> str:
@@ -150,6 +218,37 @@ def process_and_translate_text(
     return raw_text, original_text, detected_lang, confidence
 
 
+def _perm_check(action: str, source: Source, url: str | None = None) -> bool:
+    from worker.source_permissions import is_action_permitted
+
+    return is_action_permitted(
+        action,
+        source_id=source.id,
+        source_name=source.name,
+        url=url,
+        rss_url=getattr(source, "rss_url", None),
+        source_type=getattr(source, "source_type", None),
+    )
+
+
+def is_action_permitted_for_rss(source: Source, rss_url: str | None) -> bool:
+    from worker.source_permissions import get_source_permission, is_strict_permissions_enabled
+
+    rec = get_source_permission(
+        source_id=source.id,
+        source_name=source.name,
+        rss_url=rss_url,
+        source_type=getattr(source, "source_type", None),
+    )
+    if rec.publisher_key == "google_news":
+        return False
+    if rec.preserve_verbatim_rss or rec.fetch == "rss_only" or rec.fetch == "official_only":
+        return True
+    if not is_strict_permissions_enabled():
+        return True
+    return bool(rec.fetch and rec.fetch != "review_required")
+
+
 def ingest_rss_source(
     db: Session,
     source: Source,
@@ -165,6 +264,8 @@ def ingest_rss_source(
     close = client is None
     created = 0
     try:
+        if not is_action_permitted_for_rss(source, source.rss_url):
+            return 0
         response = http.get(source.rss_url)
         response.raise_for_status()
         parsed = feedparser.parse(response.content)
@@ -178,7 +279,12 @@ def ingest_rss_source(
                 continue
             summary = entry.get("summary") or entry.get("description") or ""
             text = _strip_html(str(summary)).strip()
-            if not text and url:
+            allow_rss_excerpt = _perm_check("store_rss_excerpt", source, url=url)
+            allow_body = _perm_check("store_article_body", source, url=url)
+            allow_translate = _perm_check("translate", source, url=url)
+            if not allow_rss_excerpt:
+                text = ""
+            if not text and url and allow_body:
                 try:
                     art_resp = http.get(url, timeout=10.0)
                     if art_resp.status_code == 200:
@@ -221,12 +327,15 @@ def ingest_rss_source(
                     except Exception:
                         source_updated = None
 
-            # Step 2 translation layer
-            raw_for_clustering, original_text, orig_lang, conf = process_and_translate_text(
-                title=title,
-                raw_text=text,
-                llm=llm,
-            )
+            # Step 2 translation layer (only when source permissions permit translate)
+            if allow_translate:
+                raw_for_clustering, original_text, orig_lang, conf = process_and_translate_text(
+                    title=title,
+                    raw_text=text,
+                    llm=llm,
+                )
+            else:
+                raw_for_clustering, original_text, orig_lang, conf = text, text, "en", 1.0
 
             translated_text = raw_for_clustering if orig_lang != "en" else None
 
@@ -245,6 +354,7 @@ def ingest_rss_source(
 
             from worker.verify import extract_wire_attribution
             wire = extract_wire_attribution(f"{title} {text}")
+            normalized_cat = canonicalize_article_category(source.category)
 
             try:
                 with db.begin_nested():
@@ -259,7 +369,7 @@ def ingest_rss_source(
                             translated_text=translated_text,
                             original_language=orig_lang,
                             translation_confidence=conf,
-                            category=source.category,
+                            category=normalized_cat,
                             state=source.region,
                             district=source.district,
                             published_at=published,
@@ -452,6 +562,181 @@ def ingest_all_active(
                 logger.error(err_msg)
                 errors.append(err_msg)
     return polled, total, errors
+
+
+def _resolve_scraped_publisher_and_tier(source_name: str, normalized_url: str) -> tuple[str, str]:
+    """Identifies publisher name and assigns conservative trust tier without overclaiming."""
+    from worker.verify import canonical_publisher_entity
+
+    cleaned_name = (source_name or "").strip()
+    try:
+        host = (urlparse(normalized_url).hostname or "").lower()
+    except Exception:
+        host = ""
+    if host.startswith("www."):
+        host = host[4:]
+
+    # Aggregator redirects cannot establish direct publisher trust
+    if host == "news.google.com" or not cleaned_name or "unresolved" in cleaned_name.lower() or "unknown" in cleaned_name.lower():
+        return (cleaned_name or host or "Unresolved Source"), "3"
+
+    pub_entity = canonical_publisher_entity(cleaned_name, normalized_url)
+    if pub_entity in ("unknown", "unresolved", "aggregator_unresolved"):
+        return cleaned_name, "3"
+
+    is_t1_dom = any(host == d or host.endswith("." + d) for d in TIER_1_SCRAPER_DOMAINS)
+    is_t2_dom = any(host == d or host.endswith("." + d) for d in TIER_2_SCRAPER_DOMAINS)
+    if is_t1_dom:
+        return cleaned_name, "1"
+    if is_t2_dom:
+        return cleaned_name, "2"
+    # Direct unrecognized publisher domain stays conservative (Tier 3) until curated in sources
+    return cleaned_name, "3"
+
+
+def _get_or_create_scraper_source(
+    db: Session,
+    *,
+    publisher_name: str,
+    category: str,
+    state: str | None,
+    trust_tier: str,
+) -> Source:
+    """Finds an existing scraper source for the publisher or creates a conservative source record."""
+    existing = (
+        db.query(Source)
+        .filter(Source.name == publisher_name, Source.source_type == "scraper")
+        .first()
+    )
+    if existing:
+        return existing
+
+    # Fallback check for curated source by name without mutating its authoritative tier/rss_url
+    curated = db.query(Source).filter(Source.name == publisher_name).first()
+    if curated:
+        return curated
+
+    src = Source(
+        id=new_id(),
+        name=publisher_name[:255],
+        category=category[:32],
+        region=state[:128] if state else None,
+        trust_tier=trust_tier,
+        source_type="scraper",
+        verified_local_source=False,
+        is_active=True,
+    )
+    db.add(src)
+    db.flush()
+    return src
+
+
+def ingest_scraped_articles(
+    db: Session,
+    articles: list[dict[str, Any]],
+    llm: LLMClient | None = None,
+    default_category: str = "national",
+) -> tuple[int, int]:
+    """Canonical ingestion entry point for web-scraped articles.
+
+    Preserves original content, source URL, publisher provenance, language detection,
+    and authentic publication timestamps into raw `articles` rows (`cluster_id=None`).
+    NEVER creates or publishes `Card` records directly.
+
+    Returns: (created_count, skipped_count)
+    """
+    from worker.verify import extract_wire_attribution
+
+    created = 0
+    skipped = 0
+
+    for item in articles:
+        if not isinstance(item, dict):
+            skipped += 1
+            continue
+
+        raw_url = item.get("canonical_url") or item.get("link") or item.get("url")
+        valid_url, url = validate_source_url(str(raw_url or ""))
+        title = str(item.get("title") or item.get("headline") or "").strip()
+        if not valid_url or not url or not title:
+            skipped += 1
+            continue
+
+        if db.query(Article).filter(Article.url == url).one_or_none():
+            skipped += 1
+            continue
+
+        raw_source_name = str(item.get("source") or item.get("publisher") or item.get("source_name") or "").strip()
+        publisher_name, trust_tier = _resolve_scraped_publisher_and_tier(raw_source_name, url)
+        category = canonicalize_article_category(str(item.get("category") or default_category), default=default_category)
+        raw_state = str(item.get("state") or "").strip() or None
+        raw_district = str(item.get("district") or "").strip() or None
+
+        source = _get_or_create_scraper_source(
+            db,
+            publisher_name=publisher_name,
+            category=category,
+            state=raw_state,
+            trust_tier=trust_tier,
+        )
+        allow_body = _perm_check("store_article_body", source, url=url)
+        allow_excerpt = _perm_check("store_rss_excerpt", source, url=url)
+        allow_translate = _perm_check("translate", source, url=url)
+
+        raw_body = str(item.get("content") or item.get("raw_text") or item.get("summary") or "").strip()
+        excerpt_only = _strip_html(str(item.get("summary") or "")).strip()[:600]
+        if allow_body:
+            body_text = _strip_html(raw_body).strip() or excerpt_only
+        elif allow_excerpt:
+            body_text = excerpt_only or _strip_html(raw_body).strip()[:400]
+        else:
+            body_text = ""
+
+        if allow_translate and body_text:
+            raw_for_clustering, original_text, orig_lang, conf = process_and_translate_text(
+                title=title,
+                raw_text=body_text,
+                llm=llm,
+            )
+        else:
+            raw_for_clustering, original_text, orig_lang, conf = body_text, body_text, "en", 1.0
+        translated_text = raw_for_clustering if orig_lang != "en" else None
+
+        pub_dt = parse_datetime(str(item.get("published_date") or item.get("published_at") or "").strip() or None)
+        extracted_dt = parse_datetime(str(item.get("fetched_at") or item.get("extracted_at") or "").strip() or None)
+        wire = extract_wire_attribution(f"{title} {body_text}")
+
+        try:
+            with db.begin_nested():
+                art_kwargs: dict[str, Any] = {
+                    "id": new_id(),
+                    "source_id": source.id,
+                    "url": url[:2048],
+                    "title": title[:1024],
+                    "raw_text": raw_for_clustering,
+                    "original_text": original_text,
+                    "translated_text": translated_text,
+                    "original_language": orig_lang,
+                    "translation_confidence": conf,
+                    "category": category[:32],
+                    "state": raw_state[:128] if raw_state else None,
+                    "district": raw_district[:128] if raw_district else None,
+                    "published_at": pub_dt,
+                    "wire_attribution": wire,
+                    "cluster_id": None,
+                }
+                if extracted_dt is not None:
+                    art_kwargs["ingested_at"] = extracted_dt
+                db.add(Article(**art_kwargs))
+                db.flush()
+            created += 1
+        except Exception as insert_exc:
+            logger.debug("Skipped duplicate/conflicting scraped article %s: %s", url, insert_exc)
+            skipped += 1
+
+    if created > 0:
+        db.commit()
+    return created, skipped
 
 
 def _strip_html(value: str) -> str:

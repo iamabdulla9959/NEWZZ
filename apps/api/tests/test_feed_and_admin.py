@@ -27,12 +27,21 @@ def _seed_card(db, status: str, category: str = "national") -> Card:
         "state": "State",
         "education": "Education",
     }.get(category.strip().lower(), category.strip().capitalize())
-    source = Source(
+    source1 = Source(
         id=new_id(),
         name="Example Gazette",
         category=canonical_cat,
         region="Example State",
         rss_url="https://example.invalid/rss.xml",
+        trust_tier=2,
+        is_active=True,
+    )
+    source2 = Source(
+        id=new_id(),
+        name="Example Chronicle",
+        category=canonical_cat,
+        region="Example State",
+        rss_url="https://chronicle.invalid/rss.xml",
         trust_tier=2,
         is_active=True,
     )
@@ -47,18 +56,26 @@ def _seed_card(db, status: str, category: str = "national") -> Card:
         state="Example State",
         published_at=datetime.now(timezone.utc) if status == "published" else None,
     )
-    db.add_all([source, cluster, card])
+    db.add_all([source1, source2, cluster, card])
     db.flush()
-    db.add(
+    db.add_all([
         CardSource(
             id=new_id(),
             card_id=card.id,
-            source_id=source.id,
-            name=source.name,
+            source_id=source1.id,
+            name=source1.name,
             url="https://example.invalid/story",
             trust_tier=2,
-        )
-    )
+        ),
+        CardSource(
+            id=new_id(),
+            card_id=card.id,
+            source_id=source2.id,
+            name=source2.name,
+            url="https://chronicle.invalid/story",
+            trust_tier=2,
+        ),
+    ])
     db.commit()
     return card
 
@@ -235,6 +252,8 @@ def test_admin_reject_never_in_feed(db):
 
 
 def test_feed_state_priority_orders_user_state_first(db):
+    s1 = Source(id=new_id(), name="The Hindu", category="State", trust_tier="1", is_active=True)
+    s2 = Source(id=new_id(), name="Deccan Chronicle", category="State", trust_tier="2", is_active=True)
     # Seed a card for Bihar with a dramatic flood headline (high importance)
     c_bihar = Card(
         id=new_id(),
@@ -257,7 +276,14 @@ def test_feed_state_priority_orders_user_state_first(db):
         verified_status="published",
         published_at=datetime.now(timezone.utc),
     )
-    db.add_all([c_bihar, c_telangana])
+    db.add_all([s1, s2, c_bihar, c_telangana])
+    db.flush()
+    db.add_all([
+        CardSource(id=new_id(), card_id=c_bihar.id, source_id=s1.id, name=s1.name, url="https://thehindu.com/bihar-floods", trust_tier="1"),
+        CardSource(id=new_id(), card_id=c_bihar.id, source_id=s2.id, name=s2.name, url="https://deccanchronicle.com/bihar-floods", trust_tier="2"),
+        CardSource(id=new_id(), card_id=c_telangana.id, source_id=s1.id, name=s1.name, url="https://thehindu.com/ts-assembly", trust_tier="1"),
+        CardSource(id=new_id(), card_id=c_telangana.id, source_id=s2.id, name=s2.name, url="https://deccanchronicle.com/ts-assembly", trust_tier="2"),
+    ])
     db.commit()
 
     # Query feed requesting state=Telangana
@@ -328,6 +354,7 @@ def test_etl_excludes_seed_cards_and_preserves_authentic_cards(tmp_path):
 
 
 def test_feed_serialization_and_verification_with_sentinel_source(db):
+    from app.routers.feed import _to_out
     from packages.ranking_engine.verification_engine import VerificationEngine
 
     # Sentinel source
@@ -338,25 +365,14 @@ def test_feed_serialization_and_verification_with_sentinel_source(db):
         trust_tier="3",
         is_active=False,
     )
-    t1_source = Source(
-        id=new_id(),
-        name="The Hindu",
-        category="national",
-        trust_tier="1",
-        is_active=True,
-    )
-    t2_source = Source(
-        id=new_id(),
-        name="India Today",
-        category="national",
-        trust_tier="2",
-        is_active=True,
-    )
+    t1_source_a = Source(id=new_id(), name="The Hindu", category="national", trust_tier="1", is_active=True)
+    t1_source_b = Source(id=new_id(), name="Reuters", category="national", trust_tier="1", is_active=True)
+    t2_source_a = Source(id=new_id(), name="India Today", category="national", trust_tier="2", is_active=True)
+    t2_source_b = Source(id=new_id(), name="Deccan Herald", category="national", trust_tier="2", is_active=True)
     clust1 = StoryCluster(id=new_id(), title_hint="T1 Story", eligible=True)
     clust2 = StoryCluster(id=new_id(), title_hint="T2 Story", eligible=True)
     clust3 = StoryCluster(id=new_id(), title_hint="Unresolved Story", eligible=True)
 
-    # Card 1: Verified Tier 1
     c1 = Card(
         id=new_id(),
         cluster_id=clust1.id,
@@ -366,7 +382,6 @@ def test_feed_serialization_and_verification_with_sentinel_source(db):
         verified_status="published",
         published_at=datetime.now(timezone.utc),
     )
-    # Card 2: Tier 2
     c2 = Card(
         id=new_id(),
         cluster_id=clust2.id,
@@ -376,7 +391,6 @@ def test_feed_serialization_and_verification_with_sentinel_source(db):
         verified_status="published",
         published_at=datetime.now(timezone.utc),
     )
-    # Card 3: Linked to Sentinel (e.g. scraped from web as livemint.com)
     c3 = Card(
         id=new_id(),
         cluster_id=clust3.id,
@@ -386,63 +400,41 @@ def test_feed_serialization_and_verification_with_sentinel_source(db):
         verified_status="published",
         published_at=datetime.now(timezone.utc),
     )
-    db.add_all([sentinel, t1_source, t2_source, clust1, clust2, clust3, c1, c2, c3])
+    db.add_all([sentinel, t1_source_a, t1_source_b, t2_source_a, t2_source_b, clust1, clust2, clust3, c1, c2, c3])
     db.flush()
 
-    cs1 = CardSource(
-        id=new_id(),
-        card_id=c1.id,
-        source_id=t1_source.id,
-        name="The Hindu",
-        url="https://thehindu.example/story",
-        trust_tier="1",
-    )
-    cs2 = CardSource(
-        id=new_id(),
-        card_id=c2.id,
-        source_id=t2_source.id,
-        name="India Today",
-        url="https://indiatoday.example/story",
-        trust_tier="2",
-    )
-    # Unresolved card source: source_id is sentinel, original name is livemint.com, trust_tier is 3
-    cs3 = CardSource(
-        id=new_id(),
-        card_id=c3.id,
-        source_id="00000000-0000-0000-0000-000000000000",
-        name="livemint.com",
-        url="https://livemint.example/market",
-        trust_tier="3",
-    )
-    db.add_all([cs1, cs2, cs3])
+    cs1a = CardSource(id=new_id(), card_id=c1.id, source_id=t1_source_a.id, name="The Hindu", url="https://thehindu.example/story", trust_tier="1")
+    cs1b = CardSource(id=new_id(), card_id=c1.id, source_id=t1_source_b.id, name="Reuters", url="https://reuters.example/story", trust_tier="1")
+    cs2a = CardSource(id=new_id(), card_id=c2.id, source_id=t2_source_a.id, name="India Today", url="https://indiatoday.example/story", trust_tier="2")
+    cs2b = CardSource(id=new_id(), card_id=c2.id, source_id=t2_source_b.id, name="Deccan Herald", url="https://deccanherald.example/story", trust_tier="2")
+    cs3 = CardSource(id=new_id(), card_id=c3.id, source_id="00000000-0000-0000-0000-000000000000", name="livemint.com", url="https://livemint.example/market", trust_tier="3")
+    db.add_all([cs1a, cs1b, cs2a, cs2b, cs3])
     db.commit()
 
-    # Query Feed API
     response = client.get("/feed")
     assert response.status_code == 200
     items = {item["id"]: item for item in response.json()["items"]}
 
-    # Verify Card 1 (Tier 1)
     item1 = items[c1.id]
-    assert len(item1["sources"]) == 1
+    assert len(item1["sources"]) == 2
     assert item1["sources"][0]["name"] == "The Hindu"
     assert item1["sources"][0]["trust_tier"] == "1"
     assert item1["verification_score"] >= 88.0
 
-    # Verify Card 2 (Tier 2)
     item2 = items[c2.id]
-    assert len(item2["sources"]) == 1
+    assert len(item2["sources"]) == 2
     assert item2["sources"][0]["name"] == "India Today"
     assert item2["sources"][0]["trust_tier"] == "2"
-    assert item2["verification_score"] == 70.0
+    assert item2["verification_score"] >= 70.0
 
-    # Verify Card 3 (Unresolved Sentinel)
-    item3 = items[c3.id]
-    assert len(item3["sources"]) == 1
-    assert item3["sources"][0]["source_id"] == "00000000-0000-0000-0000-000000000000"
-    # Original publisher name is preserved, NOT overwritten with sentinel label
-    assert item3["sources"][0]["name"] == "livemint.com"
-    assert item3["sources"][0]["url"] == "https://livemint.example/market"
-    assert item3["sources"][0]["trust_tier"] == "3"
-    # Receives no credibility boost: score is baseline unconfirmed
-    assert item3["verification_score"] <= 55.0
+    assert c3.id not in items
+    out3 = _to_out(c3)
+    assert out3.verified_status == "pending_review"
+    assert len(out3.sources) == 1
+    assert out3.sources[0].source_id == "00000000-0000-0000-0000-000000000000"
+    assert out3.sources[0].name == "livemint.com"
+    assert out3.sources[0].url == "https://livemint.example/market"
+    assert out3.sources[0].trust_tier == "3"
+    assert out3.sources[0].provenance_status == "unresolved"
+    score3, _ = VerificationEngine.calculate_verification([{"name": cs3.name, "tier": cs3.trust_tier, "url": cs3.url}])
+    assert score3 <= 55.0

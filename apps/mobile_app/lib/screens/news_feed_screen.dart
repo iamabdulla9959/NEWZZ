@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../api/news_service.dart';
+import '../core/storage/bookmarks_store.dart';
 import '../models/card.dart';
 import '../widgets/news_card.dart';
 import 'story_detail_screen.dart';
@@ -9,14 +11,15 @@ import '../core/utils/text_sanitizer.dart';
 import '../core/theme/app_theme.dart';
 
 class NewsFeedScreen extends StatefulWidget {
-  const NewsFeedScreen({super.key});
+  final NewsService? newsService;
+  const NewsFeedScreen({super.key, this.newsService});
 
   @override
   State<NewsFeedScreen> createState() => _NewsFeedScreenState();
 }
 
 class _NewsFeedScreenState extends State<NewsFeedScreen> with SingleTickerProviderStateMixin {
-  final NewsService _newsService = NewsService();
+  late final NewsService _newsService = widget.newsService ?? NewsService();
   final ScrollController _scrollController = ScrollController();
 
   List<CardOut> _stories = [];
@@ -31,6 +34,12 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> with SingleTickerProvid
 
   String? _deviceId;
   String? _selectedState;
+  String _selectedLanguage = 'en';
+  String _searchQuery = '';
+  bool _showSearchBar = false;
+  bool _showOriginal = false;
+  Set<String> _bookmarkedIds = {};
+  final TextEditingController _searchController = TextEditingController();
   bool _isReelsMode = true;
   late final PageController _pageController = PageController();
 
@@ -52,6 +61,7 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> with SingleTickerProvid
     _tabController.dispose();
     _scrollController.dispose();
     _pageController.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -59,6 +69,8 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> with SingleTickerProvid
     final prefs = await SharedPreferences.getInstance();
     _deviceId = prefs.getString('device_id');
     _selectedState = prefs.getString('selected_state');
+    _selectedLanguage = prefs.getString('preferred_language') ?? 'en';
+    _bookmarkedIds = await BookmarksStore.loadBookmarkedIds();
 
     if (_deviceId == null) {
       _deviceId = 'dev_${DateTime.now().millisecondsSinceEpoch}';
@@ -66,6 +78,73 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> with SingleTickerProvid
     }
 
     _fetchFeed(refresh: true);
+  }
+
+  Future<void> _toggleBookmark(CardOut card) async {
+    final added = await BookmarksStore.toggleBookmark(card);
+    if (!mounted) return;
+    setState(() {
+      if (added) {
+        _bookmarkedIds.add(card.id);
+      } else {
+        _bookmarkedIds.remove(card.id);
+      }
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(added ? 'Saved to bookmarks' : 'Removed from bookmarks'),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _openBookmarksSheet() async {
+    final saved = await BookmarksStore.loadBookmarks();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.72,
+          child: Column(
+            children: [
+              ListTile(
+                title: Text('Saved Bookmarks (${saved.length})', style: const TextStyle(fontWeight: FontWeight.bold)),
+                trailing: IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: saved.isEmpty
+                    ? const Center(child: Text('No bookmarked stories yet.'))
+                    : ListView.builder(
+                        itemCount: saved.length,
+                        itemBuilder: (context, index) {
+                          final item = saved[index];
+                          return ListTile(
+                            title: Text(item.headline, maxLines: 2, overflow: TextOverflow.ellipsis),
+                            subtitle: Text('${item.category.toUpperCase()} • ${item.sources.isNotEmpty ? item.sources.first.name : 'Attributed source'}'),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => StoryDetailScreen(card: item, newsService: _newsService),
+                                ),
+                              ).then((_) async {
+                                final ids = await BookmarksStore.loadBookmarkedIds();
+                                if (mounted) setState(() => _bookmarkedIds = ids);
+                              });
+                            },
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _onTabChanged() {
@@ -97,8 +176,6 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> with SingleTickerProvid
         _offset = 0;
         _hasMore = true;
       });
-      // Fire-and-forget trigger to pull latest real-time dispatches from wire servers
-      _newsService.triggerRefresh(state: _selectedState);
     } else {
       setState(() {
         _isFetchingMore = true;
@@ -118,6 +195,8 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> with SingleTickerProvid
         category: categoryParam,
         state: _selectedState,
         deviceId: _deviceId,
+        lang: _selectedLanguage,
+        q: _searchQuery.trim().isNotEmpty ? _searchQuery.trim() : null,
         offset: _offset,
         limit: _limit,
         refresh: refresh,
@@ -137,6 +216,10 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> with SingleTickerProvid
         _isLoading = false;
         _isFetchingMore = false;
       });
+
+      if (_selectedLanguage != 'en') {
+        _translatePendingCards(_selectedLanguage, feed.items);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -148,15 +231,57 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> with SingleTickerProvid
     }
   }
 
+  Future<void> _translatePendingCards(String targetLang, List<CardOut> loadedCards) async {
+    final pendingIds = loadedCards
+        .where(
+          (c) =>
+              !(c.hasTranslation && c.translationLanguage == targetLang) &&
+              c.translationStatus != 'unavailable',
+        )
+        .map((c) => c.id)
+        .take(15)
+        .toList();
+    if (pendingIds.isEmpty) return;
+
+    try {
+      final translations = await _newsService.translateBatch(
+        pendingIds,
+        targetLang: targetLang,
+      );
+      if (!mounted || _selectedLanguage != targetLang || translations.isEmpty) return;
+
+      final byId = <String, Map<String, dynamic>>{};
+      for (final item in translations) {
+        final cid = item['card_id']?.toString();
+        if (cid != null && cid.isNotEmpty) {
+          byId[cid] = item;
+        }
+      }
+      if (byId.isEmpty) return;
+
+      setState(() {
+        _stories = _stories.map((c) {
+          final payload = byId[c.id];
+          return payload != null ? c.applyTranslationPayload(payload) : c;
+        }).toList();
+      });
+    } catch (_) {
+      // Fail closed: keep preserved original English when translation service is unreachable.
+    }
+  }
+
   Future<void> _openPreferences() async {
     final result = await Navigator.push(
       context,
-      MaterialPageRoute(builder: (context) => const PreferencesScreen()),
+      MaterialPageRoute(builder: (context) => PreferencesScreen(newsService: _newsService)),
     );
 
     if (result == true) {
       final prefs = await SharedPreferences.getInstance();
       _selectedState = prefs.getString('selected_state');
+      _selectedLanguage = prefs.getString('preferred_language') ?? 'en';
+      _showOriginal = false;
+      _bookmarkedIds = await BookmarksStore.loadBookmarkedIds();
       _fetchFeed(refresh: true);
     }
   }
@@ -180,12 +305,31 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> with SingleTickerProvid
         centerTitle: false,
         actions: [
           IconButton(
+            icon: Icon(_showSearchBar ? Icons.search_off : Icons.search),
+            tooltip: 'Search news',
+            onPressed: () {
+              setState(() {
+                _showSearchBar = !_showSearchBar;
+                if (!_showSearchBar && _searchQuery.isNotEmpty) {
+                  _searchQuery = '';
+                  _searchController.clear();
+                  _fetchFeed(refresh: true);
+                }
+              });
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.bookmarks_outlined),
+            tooltip: 'Bookmarks',
+            onPressed: _openBookmarksSheet,
+          ),
+          IconButton(
             icon: const Icon(Icons.refresh),
-            tooltip: 'Refresh live news',
+            tooltip: 'Refresh published feed',
             onPressed: () {
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(
-                  content: Text('Refreshing latest live wires...'),
+                  content: Text('Refreshing published feed...'),
                   duration: Duration(milliseconds: 1500),
                   behavior: SnackBarBehavior.floating,
                 ),
@@ -232,7 +376,36 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> with SingleTickerProvid
           tabs: _tabs.map((t) => Tab(text: t)).toList(),
         ),
       ),
-      body: _buildBody(theme),
+      body: Column(
+        children: [
+          if (_showSearchBar)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              child: TextField(
+                controller: _searchController,
+                decoration: InputDecoration(
+                  hintText: 'Search verified headlines or sources...',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.clear),
+                    onPressed: () {
+                      _searchController.clear();
+                      setState(() => _searchQuery = '');
+                      _fetchFeed(refresh: true);
+                    },
+                  ),
+                  isDense: true,
+                  border: const OutlineInputBorder(),
+                ),
+                onSubmitted: (val) {
+                  setState(() => _searchQuery = val);
+                  _fetchFeed(refresh: true);
+                },
+              ),
+            ),
+          Expanded(child: _buildBody(theme)),
+        ],
+      ),
     );
   }
 
@@ -324,11 +497,17 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> with SingleTickerProvid
           final card = _stories[index];
           return NewsCard(
             card: card,
+            isBookmarked: _bookmarkedIds.contains(card.id),
+            onToggleBookmark: () => _toggleBookmark(card),
+            showOriginal: _showOriginal,
             onTap: () {
               Navigator.push(
                 context,
-                MaterialPageRoute(builder: (context) => StoryDetailScreen(card: card)),
-              );
+                MaterialPageRoute(builder: (context) => StoryDetailScreen(card: card, newsService: _newsService)),
+              ).then((_) async {
+                final ids = await BookmarksStore.loadBookmarkedIds();
+                if (mounted) setState(() => _bookmarkedIds = ids);
+              });
             },
           );
         },
@@ -533,16 +712,50 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> with SingleTickerProvid
                               const SizedBox(height: 14),
 
                               // Headline
-                              Text(
-                                card.headline,
-                                style: TextStyle(
-                                  color: isDark ? Colors.white : const Color(0xFF111111),
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.bold,
-                                  height: 1.35,
+                              Directionality(
+                                textDirection: (!_showOriginal && card.hasTranslation && card.rtl)
+                                    ? TextDirection.rtl
+                                    : TextDirection.ltr,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      card.effectiveHeadline(forceOriginal: _showOriginal),
+                                      style: TextStyle(
+                                        color: isDark ? Colors.white : const Color(0xFF111111),
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.bold,
+                                        height: 1.35,
+                                      ),
+                                    ),
+                                    if (card.hasTranslation)
+                                      Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: TextButton.icon(
+                                          style: TextButton.styleFrom(
+                                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
+                                            minimumSize: const Size(0, 28),
+                                          ),
+                                          icon: const Icon(Icons.translate, size: 14),
+                                          label: Text(
+                                            _showOriginal ? 'Show Translation' : 'Show Original English',
+                                            style: const TextStyle(fontSize: 11),
+                                          ),
+                                          onPressed: () => setState(() => _showOriginal = !_showOriginal),
+                                        ),
+                                      ),
+                                  ],
                                 ),
                               ),
-                              const SizedBox(height: 12),
+      if (card.translationStatus == 'unavailable' && _selectedLanguage != 'en')
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Text(
+                                    'Translation unavailable — showing original English',
+                                    style: TextStyle(fontSize: 11, color: Colors.amber.shade700),
+                                  ),
+                                ),
+                              const SizedBox(height: 10),
 
                               // 60-Word Summary
                               Expanded(
@@ -550,7 +763,10 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> with SingleTickerProvid
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      if (card.imageUrl != null && card.imageUrl!.isNotEmpty) ...[
+                                      if (card.imageUrl != null &&
+                                          card.imageUrl!.isNotEmpty &&
+                                          card.imageAuthor != null &&
+                                          card.imageAuthorUrl != null) ...[
                                         ClipRRect(
                                           borderRadius: BorderRadius.circular(8),
                                           child: Image.network(
@@ -561,14 +777,56 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> with SingleTickerProvid
                                             errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
                                           ),
                                         ),
+                                        const SizedBox(height: 4),
+                                        Wrap(
+                                          spacing: 6,
+                                          children: [
+                                            Text(
+                                              card.imageCaption ?? 'Illustrative image',
+                                              style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w600),
+                                            ),
+                                            const Text('•', style: TextStyle(fontSize: 11)),
+                                            InkWell(
+                                              onTap: () => launchUrl(Uri.parse(card.imageAuthorUrl!), mode: LaunchMode.externalApplication),
+                                              child: Text(
+                                                'Photo by ${card.imageAuthor}',
+                                                style: theme.textTheme.labelSmall?.copyWith(
+                                                  color: theme.colorScheme.primary,
+                                                  decoration: TextDecoration.underline,
+                                                ),
+                                              ),
+                                            ),
+                                            if (card.imageSourceUrl != null)
+                                              InkWell(
+                                                onTap: () => launchUrl(Uri.parse(card.imageSourceUrl!), mode: LaunchMode.externalApplication),
+                                                child: Text(
+                                                  'on ${card.imageSourceName ?? 'Unsplash'}',
+                                                  style: theme.textTheme.labelSmall?.copyWith(
+                                                    color: theme.colorScheme.primary,
+                                                    decoration: TextDecoration.underline,
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
                                         const SizedBox(height: 12),
                                       ],
-                                      Text(
-                                        _distill60Words(TextSanitizer.cleanSummary(card.headline, card.summary)),
-                                        style: TextStyle(
-                                          color: isDark ? const Color(0xFFE2E8F0) : const Color(0xFF2D3748),
-                                          fontSize: 15,
-                                          height: 1.55,
+                                      Directionality(
+                                        textDirection: (!_showOriginal && card.hasTranslation && card.rtl)
+                                            ? TextDirection.rtl
+                                            : TextDirection.ltr,
+                                        child: Text(
+                                          _distill60Words(
+                                            TextSanitizer.cleanSummary(
+                                              card.effectiveHeadline(forceOriginal: _showOriginal),
+                                              card.effectiveSummary(forceOriginal: _showOriginal),
+                                            ),
+                                          ),
+                                          style: TextStyle(
+                                            color: isDark ? const Color(0xFFE2E8F0) : const Color(0xFF2D3748),
+                                            fontSize: 15,
+                                            height: 1.55,
+                                          ),
                                         ),
                                       ),
                                       const SizedBox(height: 14),
@@ -622,9 +880,11 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> with SingleTickerProvid
                                             const SizedBox(width: 8),
                                             Expanded(
                                               child: Text(
-                                                card.isSingleSource
-                                                    ? 'Single Source Wire: Verified against primary agency dispatch.'
-                                                    : 'Cross-Wire Consensus: Corroborated across ${card.corroborationCount > 1 ? card.corroborationCount : 2} independent wires.',
+                                                (card.verificationType?.toLowerCase() == 'official_source')
+                                                    ? 'Official Source (${card.issuingAuthority ?? sourceName}): Published directly by the issuing institution — not independent corroboration.'
+                                                    : card.isSingleSource
+                                                        ? 'Single Source: Held unless cleared as Official Source.'
+                                                        : 'Corroborated: Supported across ${card.corroborationCount > 1 ? card.corroborationCount : 2} independent permitted publishers.',
                                                 style: TextStyle(
                                                   fontSize: 11.5,
                                                   fontWeight: FontWeight.w500,
@@ -682,29 +942,45 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> with SingleTickerProvid
                                       ),
                                     ],
                                   ),
-                                  ElevatedButton(
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: theme.colorScheme.primary,
-                                      foregroundColor: Colors.white,
-                                      elevation: 0,
-                                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                      textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                                    ),
-                                    onPressed: () {
-                                      Navigator.push(
-                                        context,
-                                        MaterialPageRoute(builder: (context) => StoryDetailScreen(card: card)),
-                                      );
-                                    },
-                                    child: const Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text('Full Dossier'),
-                                        SizedBox(width: 4),
-                                        Icon(Icons.arrow_forward, size: 14),
-                                      ],
-                                    ),
+                                  Row(
+                                    children: [
+                                      IconButton(
+                                        icon: Icon(
+                                          _bookmarkedIds.contains(card.id) ? Icons.bookmark : Icons.bookmark_border,
+                                          size: 20,
+                                          color: _bookmarkedIds.contains(card.id) ? theme.colorScheme.primary : Colors.grey,
+                                        ),
+                                        tooltip: 'Bookmark',
+                                        onPressed: () => _toggleBookmark(card),
+                                      ),
+                                      ElevatedButton(
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: theme.colorScheme.primary,
+                                          foregroundColor: Colors.white,
+                                          elevation: 0,
+                                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                          textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                                        ),
+                                        onPressed: () {
+                                          Navigator.push(
+                                            context,
+                                            MaterialPageRoute(builder: (context) => StoryDetailScreen(card: card, newsService: _newsService)),
+                                          ).then((_) async {
+                                            final ids = await BookmarksStore.loadBookmarkedIds();
+                                            if (mounted) setState(() => _bookmarkedIds = ids);
+                                          });
+                                        },
+                                        child: const Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text('Full Dossier'),
+                                            SizedBox(width: 4),
+                                            Icon(Icons.arrow_forward, size: 14),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),

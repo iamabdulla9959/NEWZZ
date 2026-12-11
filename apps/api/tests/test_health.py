@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 import pytest
+import asyncio
 
 from app.db import SessionLocal
 from app.main import app
@@ -434,6 +435,10 @@ async def test_lifespan_skips_create_all_in_production(monkeypatch):
 
     # Test APP_ENV=production
     monkeypatch.setattr("app.config.settings.app_env", "production")
+    monkeypatch.setattr("app.config.settings.database_url", "postgresql+psycopg://app:pass@db.example.com/newzz")
+    monkeypatch.setattr("app.config.settings.admin_api_key", "a" * 48)
+    monkeypatch.setattr("app.config.settings.cors_origins", "https://newzz.example.com")
+    monkeypatch.setattr(asyncio, "create_task", MagicMock(side_effect=AssertionError("API startup must not start background jobs")))
     async with lifespan(app):
         pass
     mock_create_all.assert_not_called()
@@ -453,11 +458,22 @@ async def test_lifespan_runs_create_all_in_development(monkeypatch):
 
     mock_create_all = MagicMock()
     monkeypatch.setattr("app.models.Base.metadata.create_all", mock_create_all)
+    monkeypatch.setattr(asyncio, "create_task", MagicMock(side_effect=AssertionError("API startup must not start background jobs")))
 
     monkeypatch.setattr("app.config.settings.app_env", "development")
     async with lifespan(app):
         pass
     mock_create_all.assert_called_once()
+
+
+def test_feed_request_never_starts_ingestion(monkeypatch):
+    from scripts import ingest_real_live_news
+    from unittest.mock import MagicMock
+    ingest = MagicMock(side_effect=AssertionError("feed reads must not launch ingestion"))
+    monkeypatch.setattr(ingest_real_live_news, "fetch_and_build_live_feed", ingest)
+    response = client.get("/feed?limit=1")
+    assert response.status_code == 200
+    ingest.assert_not_called()
 
 
 def test_alembic_migrations_cover_all_models(tmp_path):

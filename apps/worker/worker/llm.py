@@ -15,7 +15,19 @@ logger = logging.getLogger("newsreels.llm")
 SUMMARIZER_SYSTEM_PROMPT = """You are a news summarizer for News Reels. Output ONLY valid JSON matching this schema:
 {
   "headline": "string, at most 10 words, factual, no clickbait",
-  "summary": "string, comprehensive detailed summary, 200-250 words",
+  "summary": "string; generated from the non-empty summary_sections below, with no fixed word limit",
+  "summary_sections": {
+    "what_happened": "string or empty when not reported",
+    "who_involved": "string or empty when not reported",
+    "when_where": "string or empty when not reported",
+    "why": "string or empty when not reported",
+    "important_details": "string or empty when not reported",
+    "what_next": "string or empty when not reported",
+    "who_affected": "string or empty when not reported",
+    "impact": "string or empty when not reported",
+    "why_it_matters": "string or empty when not reported",
+    "unknown": "string naming material unknowns, or empty"
+  },
   "category": "state|national|international|tech|science|politics|business|health|sports|education",
   "priority_score": "int, 1-10 rating of global/national importance or human impact",
   "content_type": "NEWS|NEWSLETTER|PROMOTIONAL|OPINION|PRESS_RELEASE|ANALYSIS|UNKNOWN",
@@ -26,7 +38,8 @@ SUMMARIZER_SYSTEM_PROMPT = """You are a news summarizer for News Reels. Output O
 Rules:
 - Reading level: 8th grade. Be direct, neutral, and purely factual.
 - Content Quality: Use the content_type field to explicitly classify the content. If the text is a newsletter, generic product page, opinion piece, promotional fluff, or boilerplate content, label it accurately (e.g. NEWSLETTER or PROMOTIONAL). Do NOT summarize promotional boilerplate.
-- LENGTH CONSTRAINT: The summary MUST be strictly 200-250 words. A reader should receive a thorough, comprehensive understanding of what happened, where, when, and why it matters without opening a source.
+- Include only relevant, source-supported sections. Use an empty string when sources do not answer a section. Never pad short reports or invent missing details.
+- Preserve material names, dates, numbers, currencies, units, and quoted claims exactly. Attribute disputed or official claims to their sources.
 - Do NOT repeat the headline in the first line of the summary.
 - Do NOT include boilerplate source attributions like "Further details and verified reports are being monitored by [Source]" or "According to reports". Just state the facts.
 - Cover these facts in a detailed flow:
@@ -94,7 +107,7 @@ class LLMProvider:
 
 class MultiProviderClient:
     """Multi-provider LLM client with automatic fallback:
-    Gemini -> Groq -> OpenRouter.
+    Groq -> Gemini -> OpenRouter -> Optional Local Ollama.
     Logs which provider actually served each request.
     """
 
@@ -108,6 +121,7 @@ class MultiProviderClient:
             gemini_key = os.getenv("GEMINI_API_KEY", default_key).strip()
             groq_key = os.getenv("GROQ_API_KEY", "").strip()
             openrouter_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+            ollama_model = os.getenv("OLLAMA_MODEL", "").strip()
 
             providers_list: list[LLMProvider] = []
             # Free tier primary: Groq (high throughput, no credit card required)
@@ -136,6 +150,15 @@ class MultiProviderClient:
                         api_key=openrouter_key,
                         base_url=os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
                         model=os.getenv("OPENROUTER_MODEL", "nvidia/nemotron-3.5-lightning:free"),
+                    )
+                )
+            if ollama_model:
+                providers_list.append(
+                    LLMProvider(
+                        name="ollama",
+                        api_key=os.getenv("OLLAMA_API_KEY", "ollama").strip() or "ollama",
+                        base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1"),
+                        model=ollama_model,
                     )
                 )
             self.providers = providers_list

@@ -17,8 +17,9 @@ client = TestClient(app)
 def ranking_cards(db: Session) -> list[Card]:
     now = datetime.now(timezone.utc)
     cluster = StoryCluster(id=new_id(), title_hint="Cluster for ranking tests", eligible=True)
-    source = Source(id=new_id(), name="Daily News", category="national", trust_tier="2")
-    db.add_all([cluster, source])
+    source1 = Source(id=new_id(), name="Daily News", category="national", trust_tier="2")
+    source2 = Source(id=new_id(), name="Metro Wire", category="national", trust_tier="2")
+    db.add_all([cluster, source1, source2])
     db.flush()
 
     # Create 3 cards in different categories with equal baseline objective impact
@@ -53,6 +54,12 @@ def ranking_cards(db: Session) -> list[Card]:
         published_at=now,
     )
     db.add_all([card_tech, card_business, card_sports])
+    db.flush()
+    for c in (card_tech, card_business, card_sports):
+        db.add_all([
+            CardSource(id=new_id(), card_id=c.id, source_id=source1.id, name=source1.name, url=f"https://dailynews.example/{c.id}", trust_tier="2"),
+            CardSource(id=new_id(), card_id=c.id, source_id=source2.id, name=source2.name, url=f"https://metrowire.example/{c.id}", trust_tier="2"),
+        ])
     db.commit()
     return [card_tech, card_business, card_sports]
 
@@ -91,7 +98,9 @@ def test_unranked_device_receives_equal_weight_feed(db: Session):
     # Before ranking is set, all categories must be equal weight
     # Seed 2 cards with different objective scores
     cluster = StoryCluster(id=new_id(), title_hint="Unranked test cluster", eligible=True)
-    db.add(cluster)
+    s1 = Source(id=new_id(), name="The Hindu", category="national", trust_tier="1")
+    s2 = Source(id=new_id(), name="Reuters", category="national", trust_tier="1")
+    db.add_all([cluster, s1, s2])
     db.flush()
 
     card_low_obj = Card(
@@ -113,6 +122,12 @@ def test_unranked_device_receives_equal_weight_feed(db: Session):
         published_at=datetime.now(timezone.utc),
     )
     db.add_all([card_low_obj, card_high_obj])
+    db.flush()
+    for c in (card_low_obj, card_high_obj):
+        db.add_all([
+            CardSource(id=new_id(), card_id=c.id, source_id=s1.id, name=s1.name, url=f"https://thehindu.com/{c.id}", trust_tier="1"),
+            CardSource(id=new_id(), card_id=c.id, source_id=s2.id, name=s2.name, url=f"https://reuters.com/{c.id}", trust_tier="1"),
+        ])
     db.commit()
 
     # Query with completely unranked device

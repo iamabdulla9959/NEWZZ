@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 from html import escape
+from pathlib import Path
+import sys
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import HTMLResponse
@@ -7,7 +9,12 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.config import settings
 from app.db import get_db
-from app.models import Card, ReviewQueueItem
+from app.models import Card, EditorialHistory, ReviewQueueItem, Source, SourceHealth, new_id
+_worker_root = Path(__file__).resolve().parents[4] / "apps" / "worker"
+if str(_worker_root) not in sys.path:
+    sys.path.insert(0, str(_worker_root))
+from worker.verify import SourceRef, is_publish_eligible
+from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/admin")
 
@@ -20,36 +27,92 @@ def require_admin(
     import secrets
     admin_key = (settings.admin_api_key or "").strip()
     is_prod = (settings.app_env or "").lower() == "production"
-
     if is_prod and (not admin_key or admin_key == "change-me-local-only"):
-        raise HTTPException(
-            status_code=403,
-            detail="Admin access disabled: secure admin key not configured",
-        )
-
+        raise HTTPException(status_code=403, detail="Admin access disabled: secure admin key not configured")
     if not admin_key:
-        raise HTTPException(
-            status_code=403,
-            detail="Admin access disabled: secure admin key not configured",
-        )
-
+        raise HTTPException(status_code=403, detail="Admin access disabled: secure admin key not configured")
     token = None
     if authorization:
         parts = authorization.split()
-        if len(parts) == 2 and parts[0].lower() == "bearer":
-            token = parts[1].strip()
-        else:
-            token = authorization.strip()
+        token = parts[1].strip() if len(parts) == 2 and parts[0].lower() == "bearer" else authorization.strip()
     elif x_admin_key:
         token = x_admin_key.strip()
     elif key and not is_prod:
         token = key.strip()
-
     if not token:
         raise HTTPException(status_code=401, detail="Admin credentials required")
     if not secrets.compare_digest(token, admin_key):
         raise HTTPException(status_code=403, detail="Invalid admin credentials")
     return token
+
+
+class EditorialEventIn(BaseModel):
+    article_id: str = Field(min_length=1, max_length=36)
+    event_type: str = Field(min_length=3, max_length=48)
+    previous_value: dict | None = None
+    new_value: dict | None = None
+    reason: str = Field(min_length=5, max_length=2000)
+    supporting_evidence: list[str] = Field(default_factory=list, max_length=10)
+
+
+@router.get("/source-health")
+def get_source_health(db: Session = Depends(get_db), _: str = Depends(require_admin)) -> dict:
+    rows = db.query(Source, SourceHealth).outerjoin(SourceHealth, Source.id == SourceHealth.source_id).all()
+    items = []
+    for source, health in rows:
+        host = (source.rss_url or "").lower().split("/", 3)[2] if "://" in (source.rss_url or "") else ""
+        aggregator = "google" in host or "news.google" in host
+        items.append({
+            "source_id": source.id, "publisher": source.name, "url": source.rss_url,
+            "region": source.region, "district": source.district, "country": source.country_code,
+            "language": source.language_code, "category": source.category,
+            "direct_or_aggregator": "aggregator" if aggregator else ("direct" if source.rss_url else "no_feed"),
+            "independence_group": source.independence_group,
+            "active": source.is_active,
+            "classification": health.classification if health else ("disabled" if not source.is_active else "unverified"),
+            "last_attempt_at": health.last_attempt_at.isoformat() if health and health.last_attempt_at else None,
+            "last_success_at": health.last_success_at.isoformat() if health and health.last_success_at else None,
+            "last_article_received_at": health.last_article_received_at.isoformat() if health and health.last_article_received_at else None,
+            "http_status": health.http_status if health else None,
+            "parse_error": health.parse_error if health else None,
+            "consecutive_failures": health.consecutive_failures if health else 0,
+            "average_duration_ms": health.average_duration_ms if health else None,
+            "valid_entries": health.valid_entries if health else 0,
+            "current_entries": health.current_entries if health else 0,
+        })
+    return {"total": len(items), "items": items}
+
+
+@router.post("/cards/{card_id}/history", status_code=201)
+def append_editorial_history(
+    card_id: str,
+    payload: EditorialEventIn,
+    db: Session = Depends(get_db),
+    _: str = Depends(require_admin),
+) -> dict:
+    if db.query(Card.id).filter(Card.id == card_id).first() is None:
+        raise HTTPException(status_code=404, detail="card not found")
+    event = EditorialHistory(
+        id=new_id(), card_id=card_id, article_id=payload.article_id,
+        event_type=payload.event_type, previous_value=payload.previous_value,
+        new_value=payload.new_value, actor="admin_api_key", reason=payload.reason,
+        supporting_evidence=payload.supporting_evidence,
+    )
+    db.add(event)
+    db.commit()
+    return {"id": event.id, "card_id": card_id, "article_id": event.article_id, "event_type": event.event_type}
+
+
+def _card_has_publishable_evidence(card: Card) -> bool:
+    if card.verification_type == "flagged_conflict":
+        return False
+    refs = [SourceRef(
+        source_id=str(source.source_id or ""),
+        trust_tier=source.trust_tier,
+        name=source.name or "",
+        url=source.url or "",
+    ) for source in (card.sources or [])]
+    return is_publish_eligible(refs, scope=card.category or "")
 
 
 @router.get("/review", response_class=HTMLResponse)
@@ -108,6 +171,11 @@ def approve(
     item = db.query(ReviewQueueItem).filter(ReviewQueueItem.id == item_id).one_or_none()
     if item is None:
         raise HTTPException(status_code=404, detail="item not found")
+    if not _card_has_publishable_evidence(item.card):
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot publish: two independent, resolved publisher sources are required and conflicts must be cleared.",
+        )
     item.status = "approved"
     item.resolved_at = datetime.now(timezone.utc)
     item.card.verified_status = "published"
@@ -132,3 +200,14 @@ def reject(
     item.card.published_at = None
     db.commit()
     return {"status": "rejected", "card_id": item.card_id}
+
+
+@router.get("/source-permissions")
+def get_source_permissions(
+    _: None = Depends(require_admin),
+) -> dict:
+    """Returns the auditable 7-action publisher permission register and expiry states."""
+    from worker.source_permissions import list_source_permission_register
+
+    entries = list_source_permission_register()
+    return {"total": len(entries), "entries": entries}

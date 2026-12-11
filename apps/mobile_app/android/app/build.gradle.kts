@@ -50,8 +50,17 @@ android {
 
     buildTypes {
         release {
+            val isReleaseTask = gradle.startParameter.taskNames.any {
+                it.contains("Release", ignoreCase = true)
+            }
             val releaseSigning = signingConfigs.getByName("release")
-            signingConfig = if (releaseSigning.storeFile != null && releaseSigning.storeFile!!.exists()) {
+            val hasReleaseKeystore = releaseSigning.storeFile != null && releaseSigning.storeFile!!.exists()
+            if (isReleaseTask && !hasReleaseKeystore) {
+                throw GradleException(
+                    "Release keystore missing: create android/key.properties (see android/key.properties.example) before building a release bundle or APK."
+                )
+            }
+            signingConfig = if (hasReleaseKeystore) {
                 releaseSigning
             } else {
                 signingConfigs.getByName("debug")

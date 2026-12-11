@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../api/news_service.dart';
+import '../core/constants/supported_languages.dart';
 import 'news_feed_screen.dart';
 
 class LandingOnboardingScreen extends StatefulWidget {
-  const LandingOnboardingScreen({super.key});
+  final NewsService? newsService;
+  const LandingOnboardingScreen({super.key, this.newsService});
 
   @override
   State<LandingOnboardingScreen> createState() => _LandingOnboardingScreenState();
@@ -14,8 +17,10 @@ class _LandingOnboardingScreenState extends State<LandingOnboardingScreen> {
   int _currentPage = 0;
 
   String? _selectedState = 'Telangana';
+  String _selectedLanguage = 'en';
   final Set<String> _selectedTopics = {'Top Stories', 'Technology', 'Politics', 'Business'};
 
+  // All 28 Indian States + 8 Union Territories (36 regions total)
   final List<String> _popularStates = [
     'All India (National)',
     'Telangana',
@@ -33,6 +38,27 @@ class _LandingOnboardingScreenState extends State<LandingOnboardingScreen> {
     'Madhya Pradesh',
     'Bihar',
     'Odisha',
+    'Assam',
+    'Arunachal Pradesh',
+    'Chhattisgarh',
+    'Goa',
+    'Haryana',
+    'Himachal Pradesh',
+    'Jharkhand',
+    'Manipur',
+    'Meghalaya',
+    'Mizoram',
+    'Nagaland',
+    'Sikkim',
+    'Tripura',
+    'Uttarakhand',
+    'Andaman and Nicobar Islands',
+    'Chandigarh',
+    'Dadra and Nagar Haveli and Daman and Diu',
+    'Jammu and Kashmir',
+    'Ladakh',
+    'Lakshadweep',
+    'Puducherry',
   ];
 
   final List<Map<String, String>> _topics = [
@@ -55,6 +81,8 @@ class _LandingOnboardingScreenState extends State<LandingOnboardingScreen> {
   Future<void> _completeOnboarding() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('has_completed_onboarding', true);
+    await prefs.setString('preferred_language', _selectedLanguage);
+    await prefs.setStringList('selected_categories', _selectedTopics.toList());
 
     if (_selectedState != null && _selectedState != 'All India (National)') {
       await prefs.setString('selected_state', _selectedState!);
@@ -64,7 +92,7 @@ class _LandingOnboardingScreenState extends State<LandingOnboardingScreen> {
 
     if (!mounted) return;
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (context) => const NewsFeedScreen()),
+      MaterialPageRoute(builder: (context) => NewsFeedScreen(newsService: widget.newsService)),
     );
   }
 
@@ -435,7 +463,45 @@ class _LandingOnboardingScreenState extends State<LandingOnboardingScreen> {
               height: 1.4,
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 12),
+          Text(
+            'Reading Language (23 Indian Languages)',
+            style: TextStyle(
+              color: isDark ? Colors.white : const Color(0xFF111111),
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 6),
+          DropdownButtonFormField<String>(
+            initialValue: SupportedLanguages.normalize(_selectedLanguage),
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Preferred Reading Language',
+              isDense: true,
+              border: OutlineInputBorder(),
+            ),
+            items: SupportedLanguages.all
+                .map(
+                  (lang) => DropdownMenuItem<String>(
+                    value: lang.code,
+                    child: Text(lang.displayLabel, overflow: TextOverflow.ellipsis),
+                  ),
+                )
+                .toList(),
+            onChanged: (val) {
+              if (val != null) setState(() => _selectedLanguage = val);
+            },
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Server-side verified translation across 23 Indian languages with original English always preserved.',
+            style: TextStyle(
+              color: isDark ? const Color(0xFF9CA3AF) : const Color(0xFF6B7280),
+              fontSize: 11,
+            ),
+          ),
+          const SizedBox(height: 14),
           Expanded(
             child: GridView.builder(
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(

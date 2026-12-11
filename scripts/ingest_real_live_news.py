@@ -1,4 +1,4 @@
-import sys
+﻿import sys
 import os
 import re
 import html
@@ -271,7 +271,7 @@ def generate_editorial_summary(headline: str, raw_snippet: str, source: str, sta
     # Strip headline from clean_s if clean_s starts with clean_h
     if clean_s.lower().startswith(clean_h.lower()):
         clean_s = clean_s[len(clean_h):].strip()
-        clean_s = re.sub(r"^[\.\:\-\–\—\,\s]+", "", clean_s).strip()
+        clean_s = re.sub(r"^[\.\:\-\â€“\â€”\,\s]+", "", clean_s).strip()
 
     # 1. Try Groq AI first for high-quality journalistic summary
     groq_res = call_groq_summarizer(clean_h, clean_s, source, state)
@@ -281,7 +281,7 @@ def generate_editorial_summary(headline: str, raw_snippet: str, source: str, sta
     # 2. Journalistic structured fallback strictly grounded in facts if LLM is offline
     paragraphs = []
     if clean_s and len(clean_s) > 25 and clean_s.lower() != clean_h.lower():
-        # Do NOT prepend headline — headline is already rendered as the card title!
+        # Do NOT prepend headline â€” headline is already rendered as the card title!
         paragraphs.append(clean_s)
     else:
         if state:
@@ -303,188 +303,20 @@ def generate_editorial_summary(headline: str, raw_snippet: str, source: str, sta
     return full_summary, key_facts[:3], words
 
 def fetch_and_build_live_feed(target_state: Optional[str] = None, max_per_feed: int = 20):
-    import urllib.parse
-    now = datetime.now(timezone.utc)
-    max_age = timedelta(hours=72) # Only accept articles within last 72 hours
-    min_date = now - max_age
+    """Compatibility entry point routed through the canonical worker pipeline.
 
-    seen_urls = set()
-    seen_headlines = set()
-    crawled_articles = []
+    The legacy arguments remain accepted for existing callers, but source polling,
+    clustering, verification, summarization, scoring, and persistence are owned by
+    the worker. This function intentionally does not write a parallel JSON feed.
+    """
+    logger.info(
+        "Delegating live feed request to canonical ingestion pipeline "
+        "(requested_state=%s)", target_state
+    )
+    from worker.main import run_rss_once
 
-    # Assemble active feeds list
-    active_feeds = list(FEEDS_CONFIG)
-    if target_state:
-        # Guarantee dedicated state feeds for requested state
-        st_clean = target_state.strip()
-        state_google_feed = {
-            "name": f"Google News ({st_clean})",
-            "url": f"https://news.google.com/rss/search?q={urllib.parse.quote(st_clean)}+when:2d&hl=en-IN&gl=IN&ceid=IN:en",
-            "category": "state",
-            "state": st_clean,
-            "trust_tier": 2
-        }
-        # Insert target state feed at the very front
-        active_feeds.insert(0, state_google_feed)
+    run_rss_once()
 
-    logger.info(f"Starting live news fetch across {len(active_feeds)} feeds (target_state={target_state})...")
-
-    for feed_info in active_feeds:
-        feed_name = feed_info["name"]
-        feed_url = feed_info["url"]
-        category = feed_info["category"]
-        state = feed_info["state"]
-        trust_tier = feed_info["trust_tier"]
-
-        try:
-            parsed = feedparser.parse(feed_url, request_headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
-            entries = parsed.entries
-            logger.info(f"Fetched {len(entries)} items from {feed_name}")
-
-            for entry in entries[:max_per_feed]:
-                link = entry.get("link")
-                if not link or link in seen_urls:
-                    continue
-
-                raw_title = entry.get("title", "").strip()
-                if not raw_title:
-                    continue
-
-                clean_title = re.sub(r"\s+-\s+[^-]+$", "", raw_title).strip()
-
-                # Strict newsroom quality guard: reject word puzzle hints, horoscopes, and gaming tips
-                title_low = clean_title.lower()
-                if any(bad in title_low for bad in [
-                    "quordle hint", "wordle hint", "connections hint", "strands hint", 
-                    "daily clue", "clues and answers", "horoscope today", "daily horoscope",
-                    "today's tarot", "crossword clue", "word puzzle"
-                ]):
-                    continue
-
-                norm_h = re.sub(r"[^a-zA-Z0-9]", "", clean_title.lower())
-                if norm_h in seen_headlines:
-                    continue
-
-                pub_dt = parse_entry_datetime(entry)
-                if not pub_dt:
-                    continue
-
-                # Ensure publication date is within the last 72h and NOT far in the future
-                if pub_dt < min_date or pub_dt > now + timedelta(hours=2):
-                    continue
-
-                publisher = extract_clean_publisher(entry, feed_name)
-                raw_summary = entry.get("summary", getattr(entry, "description", ""))
-
-                summary_text, key_facts, word_count = generate_editorial_summary(
-                    headline=clean_title,
-                    raw_snippet=raw_summary,
-                    source=publisher,
-                    state=state
-                )
-
-                # Compute Ranking Engine scores
-                dims, imp = ImportanceEngine.analyze_event_text(clean_title, summary_text, category)
-                urg, urg_reason = UrgencyEngine.calculate_urgency(clean_title, summary_text)
-                frsh = FreshnessEngine.calculate_freshness(published_at=pub_dt, current_time=now)
-                ver, _ = VerificationEngine.calculate_verification([{"name": publisher, "tier": str(trust_tier)}])
-                
-                scoring_out = FeedRankingEngine.compute_final_score(
-                    objective_importance=imp,
-                    urgency=urg,
-                    freshness=frsh,
-                    personal_relevance=92.0 if state else 80.0,
-                    verification_confidence=ver,
-                    dimensions=dims,
-                    urgency_reason=urg_reason,
-                    source_count=1,
-                    tier1_count=1 if trust_tier == 1 else 0
-                )
-
-                card_id = str(uuid.uuid4())
-                source_id = str(uuid.uuid4())
-
-                article_data = {
-                    "id": card_id,
-                    "cluster_id": str(uuid.uuid4()),
-                    "headline": clean_title,
-                    "summary": summary_text,
-                    "key_facts": key_facts,
-                    "word_count": word_count,
-                    "category": category,
-                    "state": state,
-                    "district": None,
-                    "published_at": pub_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "created_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "newzz_published_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "source_name": publisher,
-                    "canonical_url": link,
-                    "url": link,
-                    "verification_type": "cross_verified" if trust_tier == 1 else "verified",
-                    "verification_score": round(ver, 1),
-                    "importance_score": round(imp, 1),
-                    "urgency_score": round(urg, 1),
-                    "freshness_score": round(frsh, 1),
-                    "personal_relevance_score": 92.0 if state else 80.0,
-                    "final_feed_score": round(scoring_out.final_feed_score, 1),
-                    "priority_reason": scoring_out.priority_reason,
-                    "content_type": "NEWS",
-                    "verified_status": "published",
-                    "sources": [
-                        {
-                            "source_id": source_id,
-                            "name": publisher,
-                            "url": link,
-                            "trust_tier": str(trust_tier),
-                            "url_type": "direct",
-                            "provenance_status": "verified"
-                        }
-                    ]
-                }
-
-                seen_urls.add(link)
-                seen_headlines.add(norm_h)
-                crawled_articles.append(article_data)
-
-        except Exception as e:
-            logger.error(f"Error fetching feed {feed_name}: {e}")
-
-    logger.info(f"Total verified fresh articles ingested: {len(crawled_articles)}")
-
-    # Sort articles by final_feed_score descending so top stories lead
-    crawled_articles.sort(key=lambda x: x["final_feed_score"], reverse=True)
-
-    # 1. Output to feed.json (root) and apps/api/app/static/feed.json
-    feed_payload = {
-        "status": "ok",
-        "updated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "count": len(crawled_articles),
-        "items": crawled_articles
-    }
-
-    target_paths = [
-        _repo_root / "feed.json",
-        _repo_root / "apps" / "api" / "app" / "static" / "feed.json"
-    ]
-
-    for p in target_paths:
-        tmp_p = str(p) + ".tmp"
-        with open(tmp_p, "w", encoding="utf-8") as f:
-            json.dump(feed_payload, f, ensure_ascii=False, indent=2)
-        os.replace(tmp_p, str(p))
-        logger.info(f"Updated {p} ({len(crawled_articles)} articles, {p.stat().st_size} bytes)")
-
-    # 2. Output to summarized_news.json
-    summarized_path = _repo_root / "website_scraping" / "summarized_news.json"
-    with open(str(summarized_path) + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(crawled_articles, f, ensure_ascii=False, indent=2)
-    os.replace(str(summarized_path) + ".tmp", str(summarized_path))
-    logger.info(f"Updated {summarized_path}")
-
-    # 3. Synchronize fresh cards into newsreels.db SQLite database
-    sync_to_sqlite(crawled_articles)
-
-    return len(crawled_articles)
 
 def sync_to_sqlite(articles: List[Dict]):
     """Synchronizes fresh cards into database via SQLAlchemy ORM (compatible with PostgreSQL & SQLite)."""
@@ -669,6 +501,7 @@ def sync_to_sqlite(articles: List[Dict]):
     logger.info(f"Synchronized into newsreels.db: {inserted_cards} new cards, {updated_cards} updated cards")
 
 if __name__ == "__main__":
-    count = fetch_and_build_live_feed()
-    print(f"Ingestion complete: {count} verified live articles ingested.")
+    fetch_and_build_live_feed()
+    print("Canonical ingestion pipeline completed.")
+
 

@@ -13,10 +13,26 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:dio/dio.dart';
 import 'package:mobile_app/api/news_service.dart';
+import 'package:mobile_app/models/feed.dart';
 import 'package:mobile_app/models/user_preferences.dart';
 
 class TestNewsService extends NewsService {
   TestNewsService() : super.withDio(Dio());
+
+  @override
+  Future<FeedOut> getFeed({
+    String? category,
+    String? district,
+    String? state,
+    String? deviceId,
+    String? lang,
+    String? q,
+    int offset = 0,
+    int limit = 20,
+    bool refresh = false,
+  }) async {
+    return FeedOut(items: [], offset: offset, limit: limit, total: 0);
+  }
 
   @override
   Future<UserPreferencesOut> getUserPreferences(String deviceId) async {
@@ -24,8 +40,18 @@ class TestNewsService extends NewsService {
   }
 
   @override
-  Future<UserPreferencesOut> updateUserPreferences(String deviceId, List<String> categoryOrder) async {
-    return UserPreferencesOut(deviceId: deviceId, categoryOrder: categoryOrder);
+  Future<UserPreferencesOut> updateUserPreferences(
+    String deviceId,
+    List<String> categoryOrder, {
+    String? preferredLanguage,
+    String? preferredState,
+  }) async {
+    return UserPreferencesOut(
+      deviceId: deviceId,
+      categoryOrder: categoryOrder,
+      preferredLanguage: preferredLanguage ?? 'en',
+      preferredState: preferredState,
+    );
   }
 }
 
@@ -42,7 +68,7 @@ void main() {
       SharedPreferences.setMockInitialValues({'has_completed_onboarding': false});
       await AppTheme.initTheme();
 
-      await tester.pumpWidget(const MyApp(hasCompletedOnboarding: false));
+      await tester.pumpWidget(MyApp(hasCompletedOnboarding: false, newsService: TestNewsService()));
       await tester.pumpAndSettle();
 
       // 1. Verify on Landing Screen
@@ -83,7 +109,7 @@ void main() {
       SharedPreferences.setMockInitialValues({'has_completed_onboarding': true});
       await AppTheme.initTheme();
 
-      await tester.pumpWidget(const MyApp(hasCompletedOnboarding: true));
+      await tester.pumpWidget(MyApp(hasCompletedOnboarding: true, newsService: TestNewsService()));
       await tester.pumpAndSettle();
 
       expect(find.byType(NewsFeedScreen), findsOneWidget);
@@ -94,7 +120,7 @@ void main() {
       SharedPreferences.setMockInitialValues({'has_completed_onboarding': true});
       await AppTheme.initTheme();
 
-      await tester.pumpWidget(const MyApp(hasCompletedOnboarding: true));
+      await tester.pumpWidget(MyApp(hasCompletedOnboarding: true, newsService: TestNewsService()));
       await tester.pumpAndSettle();
 
       // Default should be Light mode (White background, black text)

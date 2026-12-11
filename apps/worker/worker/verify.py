@@ -15,6 +15,19 @@ class SourceRef:
     text: str = ""
     headline: str = ""
     url: str = ""
+    official_institution: bool = False
+    permitted_for_corroboration: bool = True
+
+
+def _is_verified_official_institution(s: SourceRef) -> bool:
+    if getattr(s, "official_institution", False) is True:
+        return True
+    url = getattr(s, "url", "")
+    if not url:
+        return False
+    from worker.source_permissions import is_official_institution_url
+
+    return is_official_institution_url(url)
 
 
 def canonical_publisher_entity(name: str, url: str = "") -> str:
@@ -39,6 +52,17 @@ def canonical_publisher_entity(name: str, url: str = "") -> str:
         or "unknown" in clean_name
     ):
         return "unresolved"
+
+    # Aggregator links (e.g. Google News) cannot establish direct publisher identity
+    if clean_url:
+        try:
+            netloc = urlparse(clean_url).netloc.lower()
+            if netloc.startswith("www."):
+                netloc = netloc[4:]
+            if netloc == "news.google.com":
+                return "aggregator_unresolved"
+        except Exception:
+            pass
 
     # Known publisher entity mappings
     if "hindu" in clean_name or "thehindu.com" in clean_url:
@@ -166,10 +190,14 @@ def is_publish_eligible(sources: list[SourceRef], scope: str = "") -> bool:
     if is_local and official_local_count >= 1:
         return True
 
-    # Filter out unresolved sentinel/unknown citations
+    if any(_is_verified_official_institution(s) for s in sources):
+        return True
+
+    # Filter out unresolved sentinel/unknown citations and sources restricted from corroboration
     valid_sources = [
         s for s in sources
         if canonical_publisher_entity(s.name, getattr(s, "url", "")) not in ("unresolved", "unknown", "aggregator_unresolved")
+        and getattr(s, "permitted_for_corroboration", True) is not False
     ]
     if len(valid_sources) < 2:
         return False
@@ -208,11 +236,20 @@ def determine_verification_type(
     if is_local and official_local_count == 1 and len(sources) == 1:
         return "official_source"
 
-    valid_sources = [
+    official_inst_sources = [s for s in sources if _is_verified_official_institution(s)]
+    non_official_sources = [
         s for s in sources
-        if canonical_publisher_entity(s.name, getattr(s, "url", "")) not in ("unresolved", "unknown", "aggregator_unresolved")
+        if not _is_verified_official_institution(s)
+        and canonical_publisher_entity(s.name, getattr(s, "url", "")) not in ("unresolved", "unknown", "aggregator_unresolved")
+        and getattr(s, "permitted_for_corroboration", True) is not False
     ]
-    independent_groups = count_independent_sources(valid_sources)
+    independent_groups = count_independent_sources(non_official_sources)
+
+    # An institutional press release / weather alert / RBI notification is Official Source,
+    # never promoted to independent journalistic Corroborated unless >= 2 independent permitted newsrooms corroborate it.
+    if official_inst_sources and len(independent_groups) < 2:
+        return "official_source"
+
     if len(independent_groups) < 2:
         return "single_source"
 
