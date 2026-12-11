@@ -1,8 +1,8 @@
 class ApiConfig {
   /// Base URL of the API.
-  /// Defaults to the Render production staging endpoint.
+  /// Defaults to the Railway production deployment endpoint.
   static const String baseUrl = String.fromEnvironment(
     'NEWZZ_API_BASE_URL',
-    defaultValue: 'https://newzz-5e19.onrender.com',
+    defaultValue: 'https://newzz-api-production.up.railway.app',
   );
 }

@@ -59,19 +59,34 @@ if (-not ($existingServices -contains "newzz-worker")) {
     railway add --service newzz-worker --json | Out-Null
 }
 
-# Generate domain for API first so CORS_ORIGINS includes the Railway origin
+# Ensure public domain exists for API first so CORS_ORIGINS includes the Railway origin
 Write-Host "Ensuring public domain for newzz-api..."
-$domainOut = railway domain --service newzz-api --json 2>&1
-$apiDomain = $null
+$apiUrl = $null
 try {
-    $parsedDomain = $domainOut | ConvertFrom-Json
-    if ($parsedDomain.domain) { $apiDomain = $parsedDomain.domain }
-    elseif ($parsedDomain.domains -and $parsedDomain.domains.Count -gt 0) { $apiDomain = $parsedDomain.domains[0].domain }
+    $listJson = railway domain list --service newzz-api --json 2>&1 | ConvertFrom-Json
+    if ($listJson.domains -and $listJson.domains.Count -gt 0) {
+        $rawDom = $listJson.domains[0].domain
+        if ($rawDom) {
+            $apiUrl = if ($rawDom -match '^https?://') { $rawDom.TrimEnd('/') } else { "https://$($rawDom.TrimEnd('/'))" }
+        }
+    }
 } catch {}
+if (-not $apiUrl) {
+    $domainOut = railway domain --service newzz-api --port 8000 --json 2>&1
+    try {
+        $parsedDomain = $domainOut | ConvertFrom-Json
+        $rawDom = $null
+        if ($parsedDomain.domain) { $rawDom = $parsedDomain.domain }
+        elseif ($parsedDomain.domains -and $parsedDomain.domains.Count -gt 0) { $rawDom = $parsedDomain.domains[0].domain }
+        if ($rawDom) {
+            $apiUrl = if ($rawDom -match '^https?://') { $rawDom.TrimEnd('/') } else { "https://$($rawDom.TrimEnd('/'))" }
+        }
+    } catch {}
+}
 
 $corsOrigins = "https://newszzzz.netlify.app"
-if ($apiDomain) {
-    $corsOrigins = "$corsOrigins,https://$apiDomain"
+if ($apiUrl) {
+    $corsOrigins = "$corsOrigins,$apiUrl"
 }
 
 # Generate strong 48-char ADMIN_API_KEY if missing or default
@@ -89,7 +104,8 @@ $optionalKeys = @(
 )
 
 function Set-RailwayVarSafe([string]$ServiceName, [string]$Key, [string]$Value) {
-    $Value | railway variable set $Key --service $ServiceName --stdin --skip-deploys | Out-Null
+    railway variable set "$Key=$Value" --service $ServiceName --skip-deploys | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Failed setting $Key on $ServiceName" }
 }
 
 Write-Host "Configuring environment variables on newzz-api and newzz-worker..."
@@ -116,8 +132,7 @@ if ($LASTEXITCODE -ne 0) { throw "newzz-api deploy failed." }
 railway up --service newzz-worker --detach
 if ($LASTEXITCODE -ne 0) { throw "newzz-worker deploy failed." }
 
-if ($apiDomain) {
-    $apiUrl = "https://$apiDomain"
+if ($apiUrl) {
     Write-Host "Deployed NEWZZ API target: $apiUrl"
     if ($BuildApk) {
         $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"

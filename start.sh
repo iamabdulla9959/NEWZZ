@@ -10,6 +10,10 @@ echo "Starting NEWZZ Backend on Render..."
 if [ -f "apps/api/alembic.ini" ] && [[ "${DATABASE_URL}" == postgres* ]]; then
     echo "Applying Alembic database migrations on PostgreSQL..."
     alembic -c apps/api/alembic.ini upgrade head
+    if [ -f "apps/api/scripts/seed_sources.py" ]; then
+        echo "Ensuring canonical news sources are seeded..."
+        python apps/api/scripts/seed_sources.py || true
+    fi
 fi
 
 # Launch FastAPI web application with Uvicorn (Web API service only)
