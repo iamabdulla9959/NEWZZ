@@ -49,6 +49,31 @@ OFFICIAL_INSTITUTION_ALLOWLIST: dict[str, dict[str, str]] = {
         "issuing_authority": "National Disaster Management Authority (NDMA Sachet)",
         "policy_scope": "Official public disaster alerts with direct link and timestamp.",
     },
+    "www.nasa.gov": {
+        "publisher_key": "nasa",
+        "issuing_authority": "NASA (National Aeronautics and Space Administration)",
+        "policy_scope": "US Federal Government works (17 U.S.C. § 105 Public Domain) permitting factual attribution with direct link.",
+    },
+    "nasa.gov": {
+        "publisher_key": "nasa",
+        "issuing_authority": "NASA (National Aeronautics and Space Administration)",
+        "policy_scope": "US Federal Government works (17 U.S.C. § 105 Public Domain) permitting factual attribution with direct link.",
+    },
+    "science.nasa.gov": {
+        "publisher_key": "nasa",
+        "issuing_authority": "NASA Science",
+        "policy_scope": "US Federal Government works (17 U.S.C. § 105 Public Domain) permitting factual attribution with direct link.",
+    },
+    "earthquake.usgs.gov": {
+        "publisher_key": "usgs",
+        "issuing_authority": "U.S. Geological Survey (USGS)",
+        "policy_scope": "US Federal Government seismic hazard feeds (17 U.S.C. § 105 Public Domain) with direct link.",
+    },
+    "www.usgs.gov": {
+        "publisher_key": "usgs",
+        "issuing_authority": "U.S. Geological Survey (USGS)",
+        "policy_scope": "US Federal Government seismic hazard feeds (17 U.S.C. § 105 Public Domain) with direct link.",
+    },
 }
 
 
@@ -198,6 +223,60 @@ SOURCE_PERMISSION_REGISTER: dict[str, SourcePermissionRecord] = {
         reviewer="newzz-compliance-stage1",
         date_checked="2026-12-09",
         expiry_or_review_date="2027-06-09",
+    ),
+    "nasa": SourcePermissionRecord(
+        publisher_key="nasa",
+        display_name="NASA",
+        hostnames=("www.nasa.gov", "nasa.gov", "science.nasa.gov"),
+        fetch="official_only",
+        store_metadata=True,
+        store_rss_excerpt=True,
+        store_article_body=False,
+        store_ai_summary=True,
+        ai_processing=True,
+        summarise=True,
+        translate=True,
+        embeddings=True,
+        preserve_verbatim_rss=False,
+        count_for_corroboration=False,
+        is_official_institution=True,
+        issuing_authority="NASA (National Aeronautics and Space Administration)",
+        public_display_mode="attributed_official_with_link",
+        images="check_third_party",
+        permission_evidence=(
+            "US Federal Government works prepared by NASA employees are in the public domain under "
+            "17 U.S.C. § 105; third-party/partner media checked separately."
+        ),
+        reviewer="newzz-compliance-phase3",
+        date_checked="2026-12-11",
+        expiry_or_review_date="2027-06-11",
+    ),
+    "usgs": SourcePermissionRecord(
+        publisher_key="usgs",
+        display_name="U.S. Geological Survey (USGS)",
+        hostnames=("earthquake.usgs.gov", "www.usgs.gov"),
+        fetch="official_only",
+        store_metadata=True,
+        store_rss_excerpt=True,
+        store_article_body=False,
+        store_ai_summary=True,
+        ai_processing=True,
+        summarise=True,
+        translate=True,
+        embeddings=True,
+        preserve_verbatim_rss=False,
+        count_for_corroboration=False,
+        is_official_institution=True,
+        issuing_authority="U.S. Geological Survey (USGS)",
+        public_display_mode="attributed_official_with_link",
+        images="check_third_party",
+        permission_evidence=(
+            "US Federal Government USGS earthquake and hazard data/feeds are public domain under "
+            "17 U.S.C. § 105 with direct institutional attribution."
+        ),
+        reviewer="newzz-compliance-phase3",
+        date_checked="2026-12-11",
+        expiry_or_review_date="2027-06-11",
     ),
     "techcrunch": SourcePermissionRecord(
         publisher_key="techcrunch",

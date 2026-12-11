@@ -87,8 +87,11 @@ def evaluate_cluster(db: Session, cluster: StoryCluster) -> None:
         or (articles[0].source.category if articles and articles[0].source else "")
     )
     cluster.eligible = is_publish_eligible(refs, scope=category)
-    numeric = _collect_numbers(articles)
-    notes = detect_numeric_conflicts(numeric)
+    if len(articles) >= 2:
+        numeric = _collect_numbers(articles)
+        notes = detect_numeric_conflicts(numeric)
+    else:
+        notes = []
     cluster.flagged_conflict = bool(notes)
     cluster.conflict_notes = notes
     db.commit()

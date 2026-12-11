@@ -12,6 +12,63 @@ from app.db import SessionLocal
 from app.models import Source, new_id
 
 EXAMPLE_SOURCES = [
+    # Stage 1/Phase 3 cleared official institutional RSS sources
+    {
+        "name": "Reserve Bank of India Notifications",
+        "category": "business",
+        "region": "IN",
+        "rss_url": "https://www.rbi.org.in/notifications_rss.xml",
+        "trust_tier": "1",
+    },
+    {
+        "name": "Reserve Bank of India Press Releases",
+        "category": "business",
+        "region": "IN",
+        "rss_url": "https://www.rbi.org.in/pressreleases_rss.xml",
+        "trust_tier": "1",
+    },
+    {
+        "name": "Press Information Bureau (PIB) India",
+        "category": "national",
+        "region": "IN",
+        "rss_url": "https://www.pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=3",
+        "trust_tier": "1",
+    },
+    {
+        "name": "Press Information Bureau (PIB) Governance",
+        "category": "politics",
+        "region": "IN",
+        "rss_url": "https://www.pib.gov.in/RssMain.aspx?ModId=8&Lang=1&Regid=3",
+        "trust_tier": "1",
+    },
+    {
+        "name": "Press Information Bureau (PIB) External",
+        "category": "international",
+        "region": "IN",
+        "rss_url": "https://www.pib.gov.in/RssMain.aspx?ModId=10&Lang=1&Regid=3",
+        "trust_tier": "1",
+    },
+    {
+        "name": "NASA Breaking News",
+        "category": "science",
+        "region": None,
+        "rss_url": "https://www.nasa.gov/rss/dyn/breaking_news.rss",
+        "trust_tier": "1",
+    },
+    {
+        "name": "NASA News Releases",
+        "category": "tech",
+        "region": None,
+        "rss_url": "https://www.nasa.gov/news-release/feed/",
+        "trust_tier": "1",
+    },
+    {
+        "name": "USGS Significant Earthquakes",
+        "category": "international",
+        "region": None,
+        "rss_url": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/significant_month.atom",
+        "trust_tier": "1",
+    },
     {
         "name": "Reuters World",
         "category": "international",

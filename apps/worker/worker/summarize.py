@@ -35,12 +35,13 @@ def summarize_articles(
     category_hint: str = "national",
 ) -> dict[str, Any]:
     user = "Category hint: {hint}\n\nSources:\n".format(hint=category_hint)
+    per_art_limit = max(600, min(4000, 12000 // max(1, len(articles))))
     for i, art in enumerate(articles, start=1):
         user += (
             f"\n--- SOURCE {i}: {art.get('name', 'Unknown')} ---\n"
             f"TITLE: {art.get('title', '')}\n"
             f"URL: {art.get('url', '')}\n"
-            f"TEXT:\n{art.get('text', '')[:4000]}\n"
+            f"TEXT:\n{art.get('text', '')[:per_art_limit]}\n"
         )
     last_error: Exception | None = None
     for _ in range(2):
