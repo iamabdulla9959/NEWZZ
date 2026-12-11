@@ -23,7 +23,7 @@ def upgrade() -> None:
     with op.batch_alter_table("articles") as batch_op:
         batch_op.add_column(sa.Column('wire_attribution', sa.String(length=64), nullable=True))
     with op.batch_alter_table("cards") as batch_op:
-        batch_op.add_column(sa.Column('is_corrected', sa.Boolean(), server_default='0', nullable=False))
+        batch_op.add_column(sa.Column('is_corrected', sa.Boolean(), server_default=sa.false(), nullable=False))
         batch_op.add_column(sa.Column('correction_note', sa.Text(), nullable=True))
     # ### end Alembic commands ###
 
