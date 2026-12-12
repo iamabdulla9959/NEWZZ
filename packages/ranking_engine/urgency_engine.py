@@ -49,6 +49,27 @@ class UrgencyEngine:
             reason = llm_reason or "Assessed based on live situational development"
             return round(float(llm_urgency), 2), reason
 
+        # Entertainment / pro-wrestling / sports lineup chatter must never be inflated by clickbait "BREAKING:"
+        is_entertainment_or_showbiz = bool(
+            re.search(
+                r"\b(wwe|wrestlepalooza|wrestlemania|smackdown|aew|raw|nxt|predicted playing xi|playing xi|"
+                r"dream11|fantasy xi|apologizes to .* fans|box office|red carpet|trailer|teaser|showbiz)\b",
+                combined,
+            )
+            and not re.search(r"\b(evacuat|death toll|killed|earthquake|flood|cyclone|terror|attack|stampede|fire)\b", combined)
+        )
+        if is_entertainment_or_showbiz and llm_urgency is None:
+            return 18.0, "Routine entertainment or sports feature"
+
+        is_sports_coverage = bool(
+            re.search(
+                r"\b(cricket|ipl|test match|odi|t20|football|chess|tournament|trophy|grandmaster|"
+                r"wrestling|championship|semifinal|quarterfinal|opener|bowler|batsman)\b",
+                combined,
+            )
+            and not re.search(r"\b(evacuat|death toll|killed|earthquake|flood|cyclone|terror|attack|stampede|fire|collapse)\b", combined)
+        )
+
         # 1. Very High: Active Emergency / Immediate Public Action Needed (90..100)
         # Requires genuine active public-safety hazard, mass evacuation, active disaster
         if (
@@ -76,6 +97,8 @@ class UrgencyEngine:
             return 82.0, "Critical situation currently unfolding with active emergency response"
 
         # 3. Medium-High: Breaking Announcement / Major Decision Today (50..74)
+        if is_sports_coverage:
+            return 32.0, "Sports tournament or match coverage"
         if re.search(r"\b(today|hours ago|just in|breaking|approves|announces new|verdict delivered|signed agreement)\b", combined):
             return 60.0, "Significant real-time announcement or confirmed today"
 

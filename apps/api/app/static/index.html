@@ -3061,6 +3061,7 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
       { key: 'Politics', label: trTopic('Politics') },
       { key: 'Science', label: trTopic('Science') },
       { key: 'World', label: trTopic('World') },
+      { key: 'Sports', label: trTopic('Sports') },
       { key: 'Environment', label: trTopic('Environment') },
       { key: regTab, label: trRegion(regTab) }
     ];
@@ -3729,7 +3730,9 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
         const payload = await res.json();
         const items = Array.isArray(payload) ? payload : (payload.items || []);
         if (!items.length) continue;
-        const existingTitles = new Set(NEWS.map(x => x.title.toLowerCase()));
+        // Rebuild NEWS strictly in fresh backend importance+freshness order on every refresh
+        NEWS.length = 0;
+        const existingTitles = new Set();
         let added = 0;
         const addedIds = [];
         for (const it of items.slice(0, 100)) {
@@ -3805,6 +3808,11 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
   ensureRegionStories(state.region);
   render();
   hydrateLiveFeed();
+  setInterval(() => {
+    if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+      hydrateLiveFeed();
+    }
+  }, 13 * 60 * 1000);
 })();
   </script>
 </body>

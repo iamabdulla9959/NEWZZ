@@ -146,6 +146,15 @@ class ImportanceEngine:
         combined = f"{title} {summary}".lower()
         dims = ObjectiveDimensions()
 
+        # Entertainment / pro-wrestling / sports lineup speculation gets strictly capped low civic importance
+        if re.search(
+            r"\b(wwe|wrestlepalooza|wrestlemania|smackdown|aew|raw|nxt|predicted playing xi|playing xi|"
+            r"dream11|fantasy xi|apologizes to .* fans|box office|red carpet|trailer|teaser|showbiz)\b",
+            combined,
+        ) and not re.search(r"\b(death toll|killed|evacuat|stampede|fire|earthquake|flood|arrest)\b", combined):
+            dims.geographic_impact = DimensionEvidence(score=2.0, evidence="Entertainment or sports feature")
+            return dims
+
         # 1. Human Impact (0..20)
         # Contextual check: Do NOT treat "actor dies" as mass human impact
         is_celebrity_or_single_death = bool(
@@ -259,8 +268,8 @@ class ImportanceEngine:
         # 5. Government / Policy Impact (0..10)
         if re.search(r"\b(law passed|bill enacted|constitutional amendment|general election|ordinance promulgated)\b", combined):
             dims.policy_impact = DimensionEvidence(score=10.0, evidence="Statutory enactment or major election")
-        elif re.search(r"\b(cabinet approves|policy unveiled|statutory framework|mandates|regulatory|rules|supreme court rules|high court refuses|treaty signed|summit)\b", combined):
-            dims.policy_impact = DimensionEvidence(score=7.0, evidence="Executive approval, treaty, or regulatory decision")
+        elif re.search(r"\b(cabinet approves|policy unveiled|statutory framework|mandates|regulatory|rules|supreme court rules|high court refuses|treaty signed|summit|ceasefire|peace talks|truce)\b", combined):
+            dims.policy_impact = DimensionEvidence(score=7.0, evidence="Executive approval, diplomatic ceasefire, treaty, or regulatory decision")
         elif re.search(r"\b(assembly session|mlas suspended|protest march|party demands)\b", combined):
             dims.policy_impact = DimensionEvidence(score=3.0, evidence="Legislative debate or political positioning")
         else:
@@ -282,8 +291,8 @@ class ImportanceEngine:
                 dims.security_impact = DimensionEvidence(score=10.0, evidence="High-risk cyberattack on essential public sector")
             else:
                 dims.security_impact = DimensionEvidence(score=7.0, evidence="Significant digital breach or cybersecurity threat")
-        elif re.search(r"\b(terrorist encounter|militant neutralized|weapons recovered|ied blast|cross-border firing)\b", combined):
-            dims.security_impact = DimensionEvidence(score=8.0, evidence="National security counter-terror operation")
+        elif re.search(r"\b(terrorist encounter|militant neutralized|weapons recovered|ied blast|cross-border firing|ceasefire|indigenous.*rifle|ak-203|defence|defense|iaf|air force|commissioned|missile|naval)\b", combined):
+            dims.security_impact = DimensionEvidence(score=8.0, evidence="National security, defense, or geopolitical conflict update")
         elif re.search(r"\b(poacher trap|theft arrested|contraband seized)\b", combined):
             dims.security_impact = DimensionEvidence(score=3.0, evidence="Routine criminal law enforcement")
         else:

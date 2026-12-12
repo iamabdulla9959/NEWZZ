@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../api/news_service.dart';
@@ -43,6 +44,7 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> {
   bool _showOriginal = false;
   Set<String> _bookmarkedIds = {};
   bool _isReelsMode = false;
+  Timer? _autoRefreshTimer;
 
   // 0 = Home, 1 = Saved, 2 = Search
   int _navIndex = 0;
@@ -56,6 +58,7 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> {
     'Business',
     'World',
     'Science',
+    'Sports',
     'Environment',
     'State',
   ];
@@ -64,11 +67,17 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> {
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
+    _autoRefreshTimer = Timer.periodic(const Duration(minutes: 13), (_) {
+      if (mounted && !_isLoading && !_isFetchingMore) {
+        _fetchFeed(refresh: true);
+      }
+    });
     _initApp();
   }
 
   @override
   void dispose() {
+    _autoRefreshTimer?.cancel();
     _scrollController.dispose();
     _categoryScrollController.dispose();
     _pageController.dispose();

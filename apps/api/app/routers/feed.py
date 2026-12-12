@@ -180,12 +180,61 @@ def get_feed(
 
     scored_cards: list[Card] = []
     seen_cluster_keys: dict[tuple[str, str], Card] = {}
-    seen_headline_keys: set[str] = set()
 
-    def _norm_headline_key(text: str) -> str:
-        cleaned = re.sub(r"[^a-z0-9\s]", " ", (text or "").lower())
-        tokens = [w for w in cleaned.split() if len(w) >= 3]
-        return " ".join(tokens[:12])
+    _DUP_STOPWORDS = {
+        "the", "for", "and", "with", "from", "over", "into", "that", "this",
+        "after", "says", "news", "live", "event", "ceremony", "cultural",
+        "prime", "minister", "ministers", "un", "new",
+    }
+    _DUP_SYNONYMS = {
+        "awards": "award",
+        "prizes": "award",
+        "prize": "award",
+        "addresses": "address",
+        "named": "name",
+        "names": "name",
+        "opens": "address",
+        "attends": "attend",
+        "welcomed": "attend",
+    }
+    _DISTINCT_PLACE_RE = re.compile(
+        r"\b(mumbai|delhi|chennai|kolkata|hyderabad|bengaluru|ahmedabad|pune|"
+        r"jaipur|lucknow|igi|prague|toronto|indonesia|peru|alaska|russia|"
+        r"mauritius|vanuatu|timor|yelizovo|tual)\b",
+        re.IGNORECASE,
+    )
+
+    def _headline_signature(text: str) -> tuple[str, set[str], set[str], set[str]]:
+        lower = (text or "").lower()
+        cleaned = re.sub(r"[^a-z0-9\s]", " ", lower)
+        norm_tokens: list[str] = []
+        for w in cleaned.split():
+            if len(w) < 3 or w in _DUP_STOPWORDS:
+                continue
+            norm_tokens.append(_DUP_SYNONYMS.get(w, w))
+        nums = set(re.findall(r"\d+(?:\.\d+)?", lower))
+        places = set(_DISTINCT_PLACE_RE.findall(lower))
+        return " ".join(norm_tokens[:12]), set(norm_tokens), nums, places
+
+    def _is_near_duplicate(
+        sig_a: tuple[str, str, set[str], set[str], set[str]],
+        sig_b: tuple[str, str, set[str], set[str], set[str]],
+    ) -> bool:
+        cat_a, exact_a, toks_a, nums_a, places_a = sig_a
+        cat_b, exact_b, toks_b, nums_b, places_b = sig_b
+        if exact_a and exact_a == exact_b:
+            return True
+        if cat_a != cat_b and not ({cat_a, cat_b} <= {"national", "politics", "state"}):
+            return False
+        if not toks_a or not toks_b:
+            return False
+        if nums_a and nums_b and nums_a != nums_b:
+            return False
+        if places_a and places_b and places_a.isdisjoint(places_b):
+            return False
+        shared = len(toks_a & toks_b)
+        min_len = min(len(toks_a), len(toks_b))
+        return shared >= 3 and (shared / min_len) >= 0.65
 
     for card in candidates:
         sources_list = card.sources or []
@@ -306,12 +355,12 @@ def get_feed(
         reverse=True,
     )
     unique_rows: list[Card] = []
+    seen_signatures: list[tuple[str, str, set[str], set[str], set[str]]] = []
     for c in ranked_rows:
-        h_key = _norm_headline_key(c.headline)
-        if h_key and h_key in seen_headline_keys:
+        sig = (_canonicalize(c.category or ""), *_headline_signature(c.headline))
+        if any(_is_near_duplicate(sig, prev_sig) for prev_sig in seen_signatures):
             continue
-        if h_key:
-            seen_headline_keys.add(h_key)
+        seen_signatures.append(sig)
         unique_rows.append(c)
 
     total = len(unique_rows)

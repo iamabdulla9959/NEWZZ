@@ -211,3 +211,91 @@ def test_duplicate_headlines_deduplicated_and_ist_dates_parsed(db):
     dt_ist = parse_datetime("Fri, 11 Dec 2026 17:30:00 IST")
     assert dt_ist is not None
     assert dt_ist.hour == 12 and dt_ist.minute == 0
+
+
+def test_paraphrased_pib_duplicates_collapsed_and_numeric_incidents_preserved(db):
+    pib = Source(id=new_id(), name="PIB India", category="national", trust_tier="1", is_active=True)
+    db.add(pib)
+    db.flush()
+
+    def _add(headline: str, category: str = "politics", summary: str = "Official government press briefing."):
+        cl = StoryCluster(id=new_id(), title_hint=headline[:60], eligible=True)
+        db.add(cl)
+        db.flush()
+        c = Card(
+            id=new_id(),
+            cluster_id=cl.id,
+            headline=headline,
+            summary=summary,
+            category=category,
+            state="IN",
+            verified_status="published",
+            verification_type="official_source",
+            published_at=datetime.now(timezone.utc),
+            created_by="live_pipeline",
+        )
+        db.add(c)
+        db.flush()
+        db.add(CardSource(id=new_id(), card_id=c.id, source_id=pib.id, name=pib.name, url=f"https://www.pib.gov.in/PressReleasePage.aspx?PRID={len(c.id)}", trust_tier="1"))
+        return c
+
+    _add("President Murmu Awards National Handicraft Prizes")
+    _add("President Murmu Addresses National Handicraft Awards")
+    _add("President Murmu Opens National Handicraft Awards Ceremony")
+    _add("Modi Meets Czech President in Prague")
+    _add("PM Modi Meets Czech President")
+    _add("Dholavira Named Best Tourism Village 2026", category="national")
+    _add("UN Tourism names Dholavira best village 2026", category="national")
+    # Distinct gold seizures must remain separate because quantities & cities differ
+    _add("DRI Seizes 5.6kg Gold at IGI Airport", category="national")
+    _add("DRI Seizes 4.95kg Gold in Mumbai", category="national")
+    db.commit()
+
+    headlines = [it["headline"] for it in client.get("/feed", params={"limit": 30}).json()["items"]]
+    assert sum(1 for h in headlines if "Handicraft" in h) == 1
+    assert sum(1 for h in headlines if "Czech President" in h) == 1
+    assert sum(1 for h in headlines if "Dholavira" in h) == 1
+    assert sum(1 for h in headlines if "Gold" in h) == 2
+
+
+def test_wwe_clickbait_ranks_below_ceasefire_and_national_security(db):
+    reuters = Source(id=new_id(), name="Reuters", category="international", trust_tier="1", is_active=True)
+    bbc = Source(id=new_id(), name="BBC News", category="international", trust_tier="1", is_active=True)
+    db.add_all([reuters, bbc])
+    db.flush()
+
+    def _add_corr(headline: str, summary: str, category: str):
+        cl = StoryCluster(id=new_id(), title_hint=headline[:60], eligible=True)
+        db.add(cl)
+        db.flush()
+        c = Card(
+            id=new_id(),
+            cluster_id=cl.id,
+            headline=headline,
+            summary=summary,
+            category=category,
+            verified_status="published",
+            verification_type="cross_verified",
+            published_at=datetime.now(timezone.utc),
+            created_by="live_pipeline",
+        )
+        db.add(c)
+        db.flush()
+        db.add(CardSource(id=new_id(), card_id=c.id, source_id=reuters.id, name=reuters.name, url=f"https://www.reuters.com/{c.id}", trust_tier="1"))
+        db.add(CardSource(id=new_id(), card_id=c.id, source_id=bbc.id, name=bbc.name, url=f"https://www.bbc.com/news/{c.id}", trust_tier="1"))
+        return c
+
+    c_wwe = _add_corr(
+        "BREAKING: The Demon unleashes a terrifying transformation to conquer opponent at WWE Wrestlepalooza",
+        "Wrestling entertainment storyline from Wrestlepalooza.",
+        "sports",
+    )
+    c_ceasefire = _add_corr(
+        "Ukraine and Russia signal support for ceasefire talks",
+        "Governments confirmed multilateral diplomatic discussions on temporary truce frameworks.",
+        "international",
+    )
+    db.commit()
+
+    ids = [it["id"] for it in client.get("/feed", params={"limit": 10}).json()["items"]]
+    assert ids.index(c_ceasefire.id) < ids.index(c_wwe.id)

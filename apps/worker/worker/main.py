@@ -158,10 +158,15 @@ def run_rss_once(
             expected_lease_holder=w_id if require_lease else None,
             expected_lease_generation=current_gen if require_lease else None,
         )
+        recalculated = 0
+        try:
+            recalculated = recalculate_recent_cards_decay(db, max_age_hours=72)
+        except Exception as decay_exc:
+            print(f"[RSS] Non-fatal decay recalculation warning: {decay_exc}", flush=True)
 
         print(
             f"[RSS] sources_polled={polled} ingest_new={created} clustered={clustered} "
-            f"cards={len(published_or_queued)} errors={len(errors)}"
+            f"cards={len(published_or_queued)} rescored={recalculated} errors={len(errors)}"
         )
     except StaleLeaseError as stale_exc:
         err_msg = f"RSS worker stale lease: {stale_exc}"
