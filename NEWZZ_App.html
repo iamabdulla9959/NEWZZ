@@ -3736,8 +3736,9 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
           const title = (it.headline || it.title || '').trim();
           if (!title || existingTitles.has(title.toLowerCase())) continue;
           existingTitles.add(title.toLowerCase());
-          const rawCat = String(it.category || 'National');
-          const cat = rawCat.charAt(0).toUpperCase() + rawCat.slice(1).toLowerCase();
+          const rawCat = String(it.category || 'National').toLowerCase();
+          const catMap = { tech: 'Technology', technology: 'Technology', international: 'World', world: 'World', national: 'National', india: 'National', business: 'Business', politics: 'Politics', science: 'Science', sports: 'Sports', environment: 'Environment', state: 'State', health: 'Health' };
+          const cat = catMap[rawCat] || (rawCat.charAt(0).toUpperCase() + rawCat.slice(1));
           const src = it.source_name || (it.sources && it.sources[0] && it.sources[0].name) || '';
           const cardId = String(it.id || it.cluster_id || (it.canonical_url || it.url || title));
           if (it.translation_status === 'translated' && it.translation_language) {
