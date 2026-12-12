@@ -222,9 +222,10 @@ def get_feed(
     ) -> bool:
         cat_a, exact_a, toks_a, nums_a, places_a = sig_a
         cat_b, exact_b, toks_b, nums_b, places_b = sig_b
+        ca, cb = cat_a.lower(), cat_b.lower()
         if exact_a and exact_a == exact_b:
             return True
-        if cat_a != cat_b and not ({cat_a, cat_b} <= {"national", "politics", "state"}):
+        if ca != cb and not ({ca, cb} <= {"national", "politics", "state"}):
             return False
         if not toks_a or not toks_b:
             return False

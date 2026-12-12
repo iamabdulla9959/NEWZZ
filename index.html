@@ -3600,10 +3600,10 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
       return;
     }
     if (theme) { state.theme = theme.dataset.theme; state.settingsSub = ''; persist(); render(); return; }
-    if (homeFilter) { state.homeFilter = homeFilter.dataset.homeFilter; render(); return; }
+    if (homeFilter) { state.homeFilter = homeFilter.dataset.homeFilter; render(); hydrateCategoryFeed(state.homeFilter); return; }
     if (reelFilter) { state.reelFilter = reelFilter.dataset.reelFilter; state.reelIndex = 0; render(); return; }
     if (settings) { state.settingsSub = settings.dataset.settings; render(); return; }
-    if (exploreTopic) { state.homeFilter = exploreTopic.dataset.exploreTopic; go('home'); return; }
+    if (exploreTopic) { state.homeFilter = exploreTopic.dataset.exploreTopic; go('home'); hydrateCategoryFeed(state.homeFilter); return; }
     if (searchTab) { state.searchTab = searchTab.dataset.searchTab; render(); return; }
     if (savedFilter) { state.savedFilter = savedFilter.dataset.savedFilter; render(); return; }
     if (article) { openArticle(article.dataset.article); return; }
@@ -3713,6 +3713,99 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
   root.addEventListener('input', e => { if (e.target.id === 'profile-name') state.profileName = e.target.value; });
 
   // Hydrate live verified dispatches when served over HTTP(S) without delaying first paint
+  const _ingestFeedPayload = (payload, replaceAll = false) => {
+    const items = Array.isArray(payload) ? payload : (payload.items || []);
+    if (!items.length) return 0;
+    if (replaceAll) NEWS.length = 0;
+    const existingIds = new Set(NEWS.map(x => String(x.id)));
+    const existingTitles = new Set(NEWS.map(x => x.title.toLowerCase()));
+    let added = 0;
+    const addedIds = [];
+    const catMap = { tech: 'Technology', technology: 'Technology', international: 'World', world: 'World', national: 'National', india: 'National', business: 'Business', politics: 'Politics', science: 'Science', sports: 'Sports', environment: 'Environment', state: 'State', health: 'Health' };
+    for (const it of items.slice(0, 100)) {
+      const title = (it.headline || it.title || '').trim();
+      const cardId = String(it.id || it.cluster_id || (it.canonical_url || it.url || title));
+      if (!title || existingIds.has(cardId) || existingTitles.has(title.toLowerCase())) continue;
+      existingIds.add(cardId);
+      existingTitles.add(title.toLowerCase());
+      const rawCat = String(it.category || 'National').toLowerCase();
+      const cat = catMap[rawCat] || (rawCat.charAt(0).toUpperCase() + rawCat.slice(1));
+      const src = it.source_name || (it.sources && it.sources[0] && it.sources[0].name) || '';
+      if (it.translation_status === 'translated' && it.translation_language) {
+        TX_CACHE[txCacheKey(cardId, it.translation_language)] = {
+          status: 'translated',
+          provider: it.translation_provider || '',
+          rtl: Boolean(it.rtl),
+          validation_reasons: [],
+          translated_headline: it.translated_headline || '',
+          translated_summary: it.translated_summary || '',
+          translated_why: it.translated_why || ''
+        };
+      }
+      NEWS.push({
+        id: cardId,
+        isDemo: false,
+        category: cat,
+        extraTag: it.state || undefined,
+        region: it.state || (cat === 'World' ? 'World' : 'National'),
+        format: added % 3 === 0 ? 'reel' : 'article',
+        title,
+        summary: it.summary || '',
+        why: it.priority_reason || '',
+        source: src,
+        sourceShort: src.slice(0, 2).toUpperCase(),
+        time: '',
+        ago: '',
+        publishedAt: it.published_at || it.publishedAt || '',
+        image: (it.image_url && it.image_author && it.image_author_url) ? it.image_url : '',
+        imageAuthor: it.image_author || '',
+        imageAuthorUrl: it.image_author_url || '',
+        imageCaption: it.image_caption || 'Illustrative image',
+        imageSourceName: it.image_source_name || 'Unsplash',
+        imageSourceUrl: it.image_source_url || '',
+        likes: '',
+        savesCount: '',
+        url: it.canonical_url || it.url || '',
+        sources: Array.isArray(it.sources) ? it.sources : [],
+        verificationType: it.verification_type || 'unverified',
+        verifiedStatus: it.verified_status || 'unverified',
+        issuingAuthority: it.issuing_authority || '',
+        corroborationCount: Number(it.corroboration_count || 0),
+        isSingleSource: Boolean(it.is_single_source),
+        newzzPublishedAt: it.newzz_published_at || '',
+        importanceLevel: it.importance_level || '',
+        applicablePeriod: it.applicable_period || ''
+      });
+      addedIds.push(cardId);
+      added++;
+      if (added >= 60) break;
+    }
+    saveTxCache();
+    if (addedIds.length && state.language !== 'en') {
+      translateLoadedNews(state.language, addedIds);
+    }
+    return added;
+  };
+
+  const hydrateCategoryFeed = async filterKey => {
+    if (!location.protocol.startsWith('http') || !filterKey || filterKey === 'Top Stories' || filterKey === 'For You') return;
+    const langParam = state.language && state.language !== 'en' ? `&lang=${encodeURIComponent(state.language)}` : '';
+    const isReg = REGIONS.includes(filterKey) && filterKey !== 'All India (National)';
+    const catMap = { Technology: 'tech', World: 'international', National: 'national', Business: 'business', Politics: 'politics', Science: 'science', Sports: 'sports', Environment: 'environment' };
+    const query = isReg
+      ? `categories=state&state=${encodeURIComponent(filterKey)}`
+      : `categories=${encodeURIComponent(catMap[filterKey] || filterKey.toLowerCase())}`;
+    for (const prefix of ['', '/api']) {
+      try {
+        const res = await fetch(`${prefix}/feed?${query}&limit=25${langParam}`, { cache: 'no-store' });
+        if (!res.ok) continue;
+        const added = _ingestFeedPayload(await res.json(), false);
+        if (added) render();
+        break;
+      } catch {}
+    }
+  };
+
   const hydrateLiveFeed = async () => {
     if (!location.protocol.startsWith('http')) return;
     if ('serviceWorker' in navigator) {
@@ -3727,79 +3820,11 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
       try {
         const res = await fetch(ep, { cache: 'no-store' });
         if (!res.ok) continue;
-        const payload = await res.json();
-        const items = Array.isArray(payload) ? payload : (payload.items || []);
-        if (!items.length) continue;
-        // Rebuild NEWS strictly in fresh backend importance+freshness order on every refresh
-        NEWS.length = 0;
-        const existingTitles = new Set();
-        let added = 0;
-        const addedIds = [];
-        for (const it of items.slice(0, 100)) {
-          const title = (it.headline || it.title || '').trim();
-          if (!title || existingTitles.has(title.toLowerCase())) continue;
-          existingTitles.add(title.toLowerCase());
-          const rawCat = String(it.category || 'National').toLowerCase();
-          const catMap = { tech: 'Technology', technology: 'Technology', international: 'World', world: 'World', national: 'National', india: 'National', business: 'Business', politics: 'Politics', science: 'Science', sports: 'Sports', environment: 'Environment', state: 'State', health: 'Health' };
-          const cat = catMap[rawCat] || (rawCat.charAt(0).toUpperCase() + rawCat.slice(1));
-          const src = it.source_name || (it.sources && it.sources[0] && it.sources[0].name) || '';
-          const cardId = String(it.id || it.cluster_id || (it.canonical_url || it.url || title));
-          if (it.translation_status === 'translated' && it.translation_language) {
-            TX_CACHE[txCacheKey(cardId, it.translation_language)] = {
-              status: 'translated',
-              provider: it.translation_provider || '',
-              rtl: Boolean(it.rtl),
-              validation_reasons: [],
-              translated_headline: it.translated_headline || '',
-              translated_summary: it.translated_summary || '',
-              translated_why: it.translated_why || ''
-            };
-          }
-          NEWS.push({
-            id: cardId,
-            isDemo: false,
-            category: cat,
-            extraTag: it.state || undefined,
-            region: it.state || (cat === 'World' ? 'World' : 'National'),
-            format: added % 3 === 0 ? 'reel' : 'article',
-            title,
-            summary: it.summary || '',
-            why: it.priority_reason || '',
-            source: src,
-            sourceShort: src.slice(0, 2).toUpperCase(),
-            time: '',
-            ago: '',
-            publishedAt: it.published_at || it.publishedAt || '',
-            image: (it.image_url && it.image_author && it.image_author_url) ? it.image_url : '',
-            imageAuthor: it.image_author || '',
-            imageAuthorUrl: it.image_author_url || '',
-            imageCaption: it.image_caption || 'Illustrative image',
-            imageSourceName: it.image_source_name || 'Unsplash',
-            imageSourceUrl: it.image_source_url || '',
-            likes: '',
-            savesCount: '',
-            url: it.canonical_url || it.url || '',
-            sources: Array.isArray(it.sources) ? it.sources : [],
-            verificationType: it.verification_type || 'unverified',
-            verifiedStatus: it.verified_status || 'unverified',
-            issuingAuthority: it.issuing_authority || '',
-            corroborationCount: Number(it.corroboration_count || 0),
-            isSingleSource: Boolean(it.is_single_source),
-            newzzPublishedAt: it.newzz_published_at || '',
-            importanceLevel: it.importance_level || '',
-            applicablePeriod: it.applicable_period || ''
-          });
-          addedIds.push(cardId);
-          added++;
-          if (added >= 60) break;
-        }
-        saveTxCache();
+        const added = _ingestFeedPayload(await res.json(), true);
         if (added && !['welcome', 'language-onboard', 'region-onboard', 'topics-onboard', 'intro-onboard'].includes(state.screen)) {
           render();
         }
-        if (addedIds.length && state.language !== 'en') {
-          translateLoadedNews(state.language, addedIds);
-        }
+        if (state.homeFilter && state.homeFilter !== 'Top Stories') hydrateCategoryFeed(state.homeFilter);
         break;
       } catch {}
     }

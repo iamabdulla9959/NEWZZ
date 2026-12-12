@@ -242,8 +242,8 @@ def test_paraphrased_pib_duplicates_collapsed_and_numeric_incidents_preserved(db
     _add("President Murmu Awards National Handicraft Prizes")
     _add("President Murmu Addresses National Handicraft Awards")
     _add("President Murmu Opens National Handicraft Awards Ceremony")
-    _add("Modi Meets Czech President in Prague")
-    _add("PM Modi Meets Czech President")
+    _add("Modi Meets Czech President in Prague", category="politics")
+    _add("PM Modi Meets Czech President", category="national")
     _add("Dholavira Named Best Tourism Village 2026", category="national")
     _add("UN Tourism names Dholavira best village 2026", category="national")
     # Distinct gold seizures must remain separate because quantities & cities differ
