@@ -22,7 +22,8 @@ from dotenv import load_dotenv
 from worker import paths  # noqa: F401
 
 from app.db import SessionLocal
-from app.models import Source, StoryCluster, WorkerRun, new_id
+from app.models import Card, CardTranslation, ReviewQueueItem, Source, StoryCluster, WorkerRun, new_id
+from packages.ranking_engine.feed_ranking_engine import is_minor_foreign_earthquake
 from worker.llm import MultiProviderClient
 from worker.newsdata import NEWSDATA_POLL_INTERVAL_MINUTES, poll_newsdata_sources
 from worker.currents import CURRENTS_POLL_INTERVAL_MINUTES, poll_currents_sources
@@ -164,9 +165,16 @@ def run_rss_once(
         except Exception as decay_exc:
             print(f"[RSS] Non-fatal decay recalculation warning: {decay_exc}", flush=True)
 
+        warmed = 0
+        if not os.getenv("PYTEST_CURRENT_TEST") and os.getenv("ENABLE_WORKER_PRETRANSLATE", "1") == "1":
+            try:
+                warmed = _prewarm_top_official_translations(db, max_translations=6)
+            except Exception as tx_exc:
+                print(f"[RSS] Non-fatal translation prewarm warning: {tx_exc}", flush=True)
+
         print(
             f"[RSS] sources_polled={polled} ingest_new={created} clustered={clustered} "
-            f"cards={len(published_or_queued)} rescored={recalculated} errors={len(errors)}"
+            f"cards={len(published_or_queued)} rescored={recalculated} pretranslated={warmed} errors={len(errors)}"
         )
     except StaleLeaseError as stale_exc:
         err_msg = f"RSS worker stale lease: {stale_exc}"
@@ -528,6 +536,84 @@ def run_once() -> None:
     run_recency_decay_once()
 
 
+def prune_stale_backlog_and_clean_feed(db) -> dict[str, int]:
+    """Safely rejects stored minor foreign quakes (<M6.0) and archives >48h unpublishable backlog clusters."""
+    from datetime import datetime, timedelta, timezone
+
+    rejected_quakes = 0
+    published = db.query(Card).filter(Card.verified_status == "published").all()
+    for card in published:
+        if is_minor_foreign_earthquake(card.headline, card.summary or "", sources=card.sources, state=card.state):
+            card.verified_status = "rejected"
+            rejected_quakes += 1
+
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=48)
+    stale_clusters = (
+        db.query(StoryCluster)
+        .filter(StoryCluster.eligible.is_(True), StoryCluster.created_at < cutoff)
+        .all()
+    )
+    archived_clusters = 0
+    for cl in stale_clusters:
+        has_published = (
+            db.query(Card.id)
+            .filter(Card.cluster_id == cl.id, Card.verified_status == "published")
+            .first()
+            is not None
+        )
+        if has_published:
+            continue
+        has_queued_or_error = (
+            db.query(Card.id).filter(Card.cluster_id == cl.id).first() is not None
+            or db.query(ReviewQueueItem.id).filter(ReviewQueueItem.cluster_id == cl.id).first() is not None
+        )
+        if has_queued_or_error:
+            cl.eligible = False
+            archived_clusters += 1
+
+    if rejected_quakes or archived_clusters:
+        db.commit()
+    return {"rejected_quakes": rejected_quakes, "archived_clusters": archived_clusters}
+
+
+def _prewarm_top_official_translations(db, max_translations: int = 6) -> int:
+    """Warms top official cards into major Indic languages so language switches render immediately."""
+    from app.translation_service import get_provider_diagnostics, translate_card_record
+
+    if get_provider_diagnostics().get("active_provider") == "none":
+        return 0
+    official_cards = (
+        db.query(Card)
+        .filter(Card.verified_status == "published", Card.verification_type == "official_source")
+        .order_by(Card.published_at.desc().nullslast(), Card.created_at.desc())
+        .limit(5)
+        .all()
+    )
+    if not official_cards:
+        return 0
+    target_langs = ("hi", "te", "ta", "kn", "mr", "bn", "ur")
+    warmed = 0
+    for card in official_cards:
+        for lang in target_langs:
+            existing = (
+                db.query(CardTranslation.id)
+                .filter(
+                    CardTranslation.card_id == card.id,
+                    CardTranslation.target_language == lang,
+                    CardTranslation.validation_passed.is_(True),
+                )
+                .first()
+            )
+            if existing is not None:
+                continue
+            res = translate_card_record(db, card, lang, include_content=False)
+            if res.get("status") == "translated":
+                warmed += 1
+            if warmed >= max_translations:
+                return warmed
+    return warmed
+
+
 def main() -> None:
     if os.getenv("RUN_ONCE") == "1":
         run_once()
@@ -536,10 +622,13 @@ def main() -> None:
     from datetime import datetime, timedelta, timezone
     now = datetime.now(timezone.utc)
 
-    # Recover any crashed/abandoned requests at startup
+    # Recover any crashed/abandoned requests and clean stale backlog at startup
     startup_db = SessionLocal()
     try:
         recover_abandoned_requests(startup_db, max_age_seconds=300, max_retries=3)
+        if not os.getenv("PYTEST_CURRENT_TEST"):
+            summary = prune_stale_backlog_and_clean_feed(startup_db)
+            print(f"[StartupCleanup] {summary}", flush=True)
     finally:
         startup_db.close()
 

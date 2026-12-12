@@ -119,6 +119,32 @@ def test_rejects_hindi_bleed_for_santali_and_sanskrit():
     assert "language_bleed_hindi:sa" in reasons_sa
 
 
+def test_bodo_possessive_ni_and_authentic_dogri_and_kashmiri_units_pass():
+    # Bodo 'नि' means 'of' (possessive), NOT negation
+    ok_brx, r_brx = validate_translation(
+        "RBI Reports December 2026 Financial Data of ₹100 crore and 16.8%",
+        "RBI नि दिसम्बर 2026 नि ₹100 कौटि आरो 16.8% रां खौरां फोसावबाय।",
+        target_lang="brx",
+    )
+    assert ok_brx, r_brx
+
+    # Authentic Dogri sharing isolated 'ने'/'के' alongside Dogri morphology passes, while pure Hindi fails
+    ok_doi, r_doi = validate_translation(
+        "RBI approved ₹500 crore in Delhi on 12 March 2026.",
+        "RBI ने 12 मार्च 2026 गी दिल्ली च ₹500 करोड़ दे पैकेज गी मंजूरी दित्ती ऐ।",
+        target_lang="doi",
+    )
+    assert ok_doi, r_doi
+
+    bad_doi, reasons_bad_doi = validate_translation(
+        "RBI approved ₹500 crore in Delhi on 12 March 2026.",
+        "आरबीआई ने 12 मार्च 2026 को दिल्ली में ₹500 करोड़ की मंजूरी दी है।",
+        target_lang="doi",
+    )
+    assert not bad_doi
+    assert "language_bleed_hindi:doi" in reasons_bad_doi
+
+
 # ---------------------------------------------------------------------------
 # 3. Six-domain news quality & factual constraint tests across target languages
 # ---------------------------------------------------------------------------

@@ -201,7 +201,7 @@ class LLMBackendTranslator:
                 OpenAI(
                     api_key=gemini_key,
                     base_url=os.getenv("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/"),
-                    timeout=35.0,
+                    timeout=18.0,
                 ),
                 os.getenv("GEMINI_MODEL", os.getenv("LLM_MODEL", "gemini-3.6-flash")),
             ))
@@ -211,7 +211,7 @@ class LLMBackendTranslator:
                 OpenAI(
                     api_key=groq_key,
                     base_url=os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1"),
-                    timeout=25.0,
+                    timeout=15.0,
                 ),
                 os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
             ))
@@ -222,7 +222,7 @@ class LLMBackendTranslator:
                     api_key=openrouter_key,
                     base_url=os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
                     default_headers={"HTTP-Referer": "https://github.com/news-reels", "X-Title": "NEWZZ"},
-                    timeout=30.0,
+                    timeout=15.0,
                 ),
                 os.getenv("OPENROUTER_MODEL", "nvidia/nemotron-3.5-lightning:free"),
             ))
@@ -239,16 +239,21 @@ class LLMBackendTranslator:
             raise RuntimeError("No server-side translation provider configured")
 
         non_empty = {k: v for k, v in fields.items() if v and v.strip()}
+        script_hint = (
+            "Ol Chiki (ᱥᱟᱱᱛᱟᱲᱤ, Unicode U+1C50..U+1C7F)" if target_lang == "sat"
+            else "Meetei Mayek or Bengali" if target_lang == "mni"
+            else spec.script
+        )
         system_prompt = (
             f"You are a factual news translator for NEWZZ. Translate ONLY the JSON string values "
-            f"from English into {spec.name} ({spec.native}) using {spec.script} script.\n"
+            f"from English into {spec.name} ({spec.native}) using {script_hint} script.\n"
             f"Strict accuracy rules:\n"
             f"1. Preserve ALL currency symbols (₹, $, €, £, ¥) and exact monetary figures verbatim (keep ₹ as ₹, never convert ₹ to $ or रुपये).\n"
-            f"2. Preserve ALL numbers, percentages (%), dates, times, and units accurately.\n"
+            f"2. Preserve ALL numbers, percentages literally using '%', dates, times, and units accurately.\n"
             f"3. Preserve negation polarity (never drop 'not', 'no', 'never', 'denied', 'without').\n"
             f"4. Preserve quotation marks and quoted meanings accurately.\n"
             f"5. Keep uppercase institutional acronyms (e.g., RBI, ISRO, BCCI, UN, GDP) exact.\n"
-            f"6. Write natural, grammatical {spec.name} in {spec.script} script — never substitute Hindi or another language.\n"
+            f"6. Write natural, grammatical {spec.name} in {script_hint} script — never substitute Hindi or another language.\n"
             f"7. Output ONLY a valid JSON object with the exact same keys as the input JSON, no markdown or commentary."
         )
         user_prompt = json.dumps(non_empty, ensure_ascii=False)

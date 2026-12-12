@@ -110,9 +110,9 @@ _INDIC_NEGATION = re.compile(
 _QUOTED = re.compile(r"[\"\u201c\u00ab](.*?)[\"\u201d\u00bb]")
 
 _MULTILINGUAL_UNIT_EQUIV: dict[str, tuple[str, ...]] = {
-    "%": ("%", "٪", "percent", "percentage", "प्रतिशत", "फीसदी", "फीसद", "शतांश", "ಶೇಕಡಾ", "శాతం", "சதவீதம்", "শতাংশ", "ટકા", "ਫ਼ੀਸਦੀ", "ଶତକଡ଼ା", "فیصد", "سیکڙو", "ᱥᱟᱭᱠᱚᱲᱟ", "ꯆꯥꯗ"),
-    "crore": ("crore", "crores", "करोड़", "करोड", "कोटी", "कोटि", "कौरड़", "కోట్ల", "కోటి", "கோடி", "ಕೋಟಿ", "കോടി", "কোটি", "કરોડ", "ਕਰੋੜ", "କୋଟି", "کروڑ", "کرور", "ڪروڙ", "कौरड", "ᱠᱚᱨᱚᱲ", "ꯀꯣꯇꯤ"),
-    "lakh": ("lakh", "lakhs", "लाख", "लक्ष", "लख", "లక్షల", "లక్ష", "லட்சம்", "ಲಕ್ಷ", "ലക്ഷം", "লক্ষ", "লাখ", "લાખ", "ਲੱਖ", "ଲକ୍ଷ", "لاکھ", "لک", "ᱞᱟᱠᱷ"),
+    "%": ("%", "٪", "percent", "percentage", "प्रतिशत", "फीसदी", "फीसद", "शतांश", "जौखोन्दो", "ಶೇಕಡಾ", "శాతం", "சதவீதம்", "শতাংশ", "ટકા", "ਫ਼ੀਸਦੀ", "ଶତକଡ଼ା", "فیصد", "فیصدی", "سیکڙو", "ᱥᱟᱭᱠᱚᱲᱟ", "ꯆꯥꯗ"),
+    "crore": ("crore", "crores", "करोड़", "करोड", "कोटी", "कोटि", "कौरड़", "कौटि", "కోట్ల", "కోటి", "கோடி", "ಕೋಟಿ", "കോടി", "কোটি", "કરોડ", "ਕਰੋੜ", "କୋଟି", "کروڑ", "کرور", "ڪروڙ", "कौरड", "ᱠᱚᱨᱚᱲ", "ꯀꯣꯇꯤ"),
+    "lakh": ("lakh", "lakhs", "लाख", "लक्ष", "लख", "लख", "లక్షల", "లక్ష", "லட்சம்", "ಲಕ್ಷ", "ലക്ഷം", "লক্ষ", "লাখ", "લાખ", "ਲੱਖ", "ଲକ୍ଷ", "لاکھ", "لکھ", "لک", "ᱞᱟᱠᱷ"),
     "km/h": ("km/h", "kmph", "किमी/घंटा", "కి.మీ/గం", "கி.மீ/மணி", "କିମି/ଘଣ୍ଟା", "किमी/तास", "কিমি/ঘণ্টা", "کلومیٹر فی گھنٹہ"),
     "km": ("km", "kilometre", "kilometres", "kilometer", "kilometers", "किमी", "किलोमीटर", "కి.మీ", "கி.மீ", "ಕಿ.ಮೀ", "കി.മീ", "কিমি", "કિમી", "ਕਿਲੋਮੀਟਰ", "କିମି", "کلومیٹر"),
     "kg": ("kg", "kilogram", "kilograms", "किलो", "किलोग्राम", "కిలో", "கிலோ", "ಕೆಜಿ", "കിലോ", "কেজি", "કિલો", "ਕਿਲੋ", "କିଲୋ", "کلوگرام"),
@@ -125,7 +125,8 @@ _META_LEAKAGE = re.compile(
 
 # Common Hindi-only grammatical markers used to detect when an LLM silently falls back to Hindi
 # for distinct languages like Sanskrit, Bodo, Dogri, or Santali.
-_HINDI_BLEED_MARKERS = re.compile(r"(?:^|\s)(?:ने|को|की|के|है|हैं|था|थी|थे|किया|गया|हुई|दिया|रहा|रही)(?=\s|[।,.!?]|$)")
+_HINDI_BLEED_MARKERS = re.compile(r"(?:^|\s)(?:ने|को|की|के|में|है|हैं|था|थी|थे|किया|गया|हुई|दिया|रहा|रही)(?=\s|[।,.!?]|$)")
+_DOGRI_MARKERS = re.compile(r"(?:^|\s)(?:दा|गी|थमां|दित्ता|दित्ती|दित्ते|होआ|होई|नेईं|आखेआ|करदा|करदी|करदे|सक्दा|तुस|एह्|ऐ)(?=\s|[।,.!?]|$)")
 
 
 def normalize_digits(text: str) -> str:
@@ -172,6 +173,10 @@ def validate_target_script(translated: str, target_lang: str) -> tuple[bool, lis
             ol_chiki_chars = sum(1 for ch in letters if 0x1C50 <= ord(ch) <= 0x1C7F)
             if ol_chiki_chars == 0:
                 return False, ["wrong_script_or_language_bleed:sat"]
+        elif target_lang == "doi":
+            dogri_hits = len(_DOGRI_MARKERS.findall(translated))
+            if hindi_hits >= 5 or (hindi_hits >= 3 and dogri_hits == 0):
+                return False, ["language_bleed_hindi:doi"]
         elif hindi_hits >= 2:
             return False, [f"language_bleed_hindi:{target_lang}"]
 
@@ -273,7 +278,11 @@ def validate_translation(
             reasons.append("negation_changed")
     else:
         src_neg_count = len(_NEGATION.findall(original))
-        dst_neg_count = len(_INDIC_NEGATION.findall(translated))
+        neg_matches = list(_INDIC_NEGATION.findall(translated))
+        # In Bodo (brx), standalone 'नि' is the possessive marker ("of"), not negation
+        if target_lang == "brx":
+            neg_matches = [m for m in neg_matches if m.strip() != "नि"]
+        dst_neg_count = len(neg_matches)
         if src_neg_count > 0 and dst_neg_count == 0:
             reasons.append("negation_changed")
         elif src_neg_count == 0 and dst_neg_count > 0:

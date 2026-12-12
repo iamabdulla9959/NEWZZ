@@ -299,3 +299,77 @@ def test_wwe_clickbait_ranks_below_ceasefire_and_national_security(db):
 
     ids = [it["id"] for it in client.get("/feed", params={"limit": 10}).json()["items"]]
     assert ids.index(c_ceasefire.id) < ids.index(c_wwe.id)
+
+
+def test_worker_startup_prune_rejects_minor_quakes_and_archives_stale_backlog(db):
+    from datetime import timedelta
+    from worker.main import prune_stale_backlog_and_clean_feed
+
+    usgs = Source(id=new_id(), name="USGS", category="international", trust_tier="1", is_active=True)
+    pib = Source(id=new_id(), name="PIB India", category="national", trust_tier="1", is_active=True)
+    db.add_all([usgs, pib])
+    db.flush()
+
+    old_ts = datetime.now(timezone.utc) - timedelta(days=5)
+    # 1. Minor foreign quake accidentally published -> must become rejected
+    cl_q = StoryCluster(id=new_id(), title_hint="M4.8 Chile", eligible=True, created_at=old_ts)
+    db.add(cl_q)
+    db.flush()
+    c_q = Card(
+        id=new_id(),
+        cluster_id=cl_q.id,
+        headline="Magnitude 4.8 Earthquake Strikes Northern Chile",
+        summary="PAGER green bulletin.",
+        category="international",
+        verified_status="published",
+        verification_type="official_source",
+        created_by="live_pipeline",
+        published_at=old_ts,
+    )
+    db.add(c_q)
+    db.flush()
+    db.add(CardSource(id=new_id(), card_id=c_q.id, source_id=usgs.id, name="USGS", url="https://earthquake.usgs.gov/q48", trust_tier="1"))
+
+    # 2. Old unpublishable queued PIB cluster -> must be archived (eligible=False)
+    cl_stale = StoryCluster(id=new_id(), title_hint="Old Hindi PIB PRESS_RELEASE", eligible=True, created_at=old_ts)
+    db.add(cl_stale)
+    db.flush()
+    c_stale = Card(
+        id=new_id(),
+        cluster_id=cl_stale.id,
+        headline="Old Hindi PIB queued",
+        summary="Queued.",
+        category="politics",
+        verified_status="queued",
+        verification_type="official_source",
+        created_by="live_pipeline",
+    )
+    db.add(c_stale)
+
+    # 3. Healthy published PIB cluster -> must stay published & eligible
+    cl_good = StoryCluster(id=new_id(), title_hint="Good PIB", eligible=True, created_at=old_ts)
+    db.add(cl_good)
+    db.flush()
+    c_good = Card(
+        id=new_id(),
+        cluster_id=cl_good.id,
+        headline="RBI Releases Monetary Stability Report",
+        summary="Published summary.",
+        category="business",
+        verified_status="published",
+        verification_type="official_source",
+        created_by="live_pipeline",
+        published_at=old_ts,
+    )
+    db.add(c_good)
+    db.commit()
+
+    stats = prune_stale_backlog_and_clean_feed(db)
+    assert stats["rejected_quakes"] >= 1
+    assert stats["archived_clusters"] >= 1
+    db.refresh(c_q)
+    db.refresh(cl_stale)
+    db.refresh(c_good)
+    assert c_q.verified_status == "rejected"
+    assert cl_stale.eligible is False
+    assert c_good.verified_status == "published"
