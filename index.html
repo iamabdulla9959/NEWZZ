@@ -3099,6 +3099,15 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
     ${bottomNav()}`;
   };
 
+  const formatProvenanceLabel = (rawStatus, idx = 0) => {
+    const s = String(rawStatus || '').trim().toLowerCase();
+    if (s === 'verified_identity') return 'Verified publisher identity';
+    if (s === 'unresolved') return 'Unresolved provenance';
+    if (s === 'domain_conflict') return 'Domain attribution mismatch';
+    if (s === 'name_only_match' || !s) return idx === 0 ? 'Direct source link' : 'Additional reporting';
+    return s.replace(/_/g, ' ');
+  };
+
   /* 08. Article Detail Page */
   const articleScreen = () => {
     const n = current();
@@ -3183,7 +3192,7 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
       <div>${listSources.length ? listSources.map((s, i) =>
         `<a class="citation-row" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">
           <span class="publisher-avatar ${sourceBadgeClass(s.name)}">${esc(s.name.slice(0, 2).toUpperCase())}</span>
-          <span><b>${esc(s.name)}</b><small>${esc(s.provenance_status || (i === 0 ? 'Direct Source' : 'Additional reporting'))}</small></span>
+          <span><b>${esc(s.name)}</b><small>${esc(formatProvenanceLabel(s.provenance_status, i))}</small></span>
           ${ico('external', 17)}
         </a>`
       ).join('') : `<p class="muted" style="font-size:12.5px">Original publisher links are unavailable.</p>`}</div>
@@ -3204,7 +3213,7 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
       <div>${list.length ? list.map((s, i) =>
         `<a class="citation-row" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">
           <span class="publisher-avatar ${sourceBadgeClass(s.name)}">${esc(s.name.slice(0, 2).toUpperCase())}</span>
-          <span><b>${esc(s.name)}</b><small>${esc(s.provenance_status || (i === 0 ? 'Source' : 'Additional reporting'))}</small></span>
+          <span><b>${esc(s.name)}</b><small>${esc(formatProvenanceLabel(s.provenance_status, i))}</small></span>
           ${ico('external', 17)}
         </a>`
       ).join('') : `<p class="empty-state">Original publisher links are unavailable.</p>`}</div>
