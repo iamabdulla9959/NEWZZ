@@ -113,7 +113,7 @@ class NewsCard extends StatelessWidget {
                         fontSize: 11.5,
                         color: isDark
                             ? const Color(0xFF9CA3AF)
-                            : const Color(0xFF6B7280),
+                            : const Color(0xFF4B5563),
                       ),
                     ),
                   ),
@@ -320,8 +320,8 @@ class NewsCard extends StatelessWidget {
                       ),
                       tooltip:
                           isBookmarked ? 'Remove bookmark' : 'Bookmark story',
-                      padding: const EdgeInsets.all(4),
-                      constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                      padding: const EdgeInsets.all(10),
+                      constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
                       onPressed: onToggleBookmark,
                     ),
                   if (storyIndex != null && storyTotal != null) ...[
@@ -345,7 +345,7 @@ class NewsCard extends StatelessWidget {
                       size: 16,
                       color: isDark
                           ? const Color(0xFF9CA3AF)
-                          : const Color(0xFF6B7280),
+                          : const Color(0xFF4B5563),
                     ),
                   ],
                 ],
@@ -356,10 +356,10 @@ class NewsCard extends StatelessWidget {
               SizedBox(
                 width: double.infinity,
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 40),
+                  constraints: const BoxConstraints(minHeight: 44),
                   child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: theme.colorScheme.primary,
+                      backgroundColor: const Color(0xFFD9232D),
                       foregroundColor: Colors.white,
                       elevation: 0,
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),

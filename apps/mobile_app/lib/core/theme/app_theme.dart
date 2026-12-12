@@ -5,7 +5,8 @@ final ValueNotifier<ThemeMode> appThemeNotifier = ValueNotifier<ThemeMode>(Theme
 
 class AppTheme {
   static const Color brandRedLight = Color(0xFFD9232D);
-  static const Color brandRedDark = Color(0xFFFF3B4E);
+  static const Color brandRedDark = Color(0xFFFF4D5E);
+  static const Color ctaRed = Color(0xFFD9232D);
 
   // Subtle neutral & status tokens matching the clean red-and-white editorial system
   static const Color lightCanvas = Color(0xFFF7F8FA);
@@ -19,7 +20,7 @@ class AppTheme {
 
   static const Color textPrimaryLight = Color(0xFF111827);
   static const Color textSecondaryLight = Color(0xFF4B5563);
-  static const Color textMutedLight = Color(0xFF6B7280);
+  static const Color textMutedLight = Color(0xFF4B5563);
 
   static const Color textPrimaryDark = Color(0xFFF9FAFB);
   static const Color textSecondaryDark = Color(0xFFD1D5DB);

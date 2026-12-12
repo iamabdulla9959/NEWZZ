@@ -562,9 +562,13 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
                   constraints: const BoxConstraints(minHeight: 44),
                   child: OutlinedButton(
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: theme.colorScheme.primary,
+                      foregroundColor: isDark
+                          ? const Color(0xFFFCA5A5)
+                          : const Color(0xFFB91C26),
                       side: BorderSide(
-                        color: theme.colorScheme.primary.withValues(alpha: 0.35),
+                        color: isDark
+                            ? const Color(0xFF5C262C)
+                            : const Color(0xFFB91C26).withValues(alpha: 0.35),
                       ),
                       backgroundColor: isDark
                           ? const Color(0xFF28161A)
@@ -602,7 +606,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
                   constraints: const BoxConstraints(minHeight: 46),
                   child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: theme.colorScheme.primary,
+                      backgroundColor: const Color(0xFFD9232D),
                       foregroundColor: Colors.white,
                       elevation: 0,
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),

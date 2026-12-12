@@ -23,6 +23,8 @@
   -webkit-font-smoothing: antialiased;
   --red: #D9232D;
   --red-strong: #B91C26;
+  --cta-bg: #D9232D;
+  --cta-hover: #B91C26;
   --red-soft: rgba(217, 35, 45, 0.10);
   --red-border: rgba(217, 35, 45, 0.35);
   --ink: #0E1015;
@@ -41,7 +43,18 @@ html, body, #root { margin: 0; min-height: 100%; width: 100%; }
 body { min-width: 320px; background: var(--light-bg); overflow-x: hidden; }
 button, input { font: inherit; }
 button { cursor: pointer; }
-button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
 
 /* App Shell */
 .app-shell {
@@ -50,18 +63,22 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   justify-content: center;
   background: #0E1015;
   color: #F3F4F6;
-  --red: #FF3B4E;
+  --red: #FF4D5E;
   --red-strong: #E11D48;
+  --cta-bg: #D9232D;
+  --cta-hover: #B91C26;
   --line: #272B36;
   --muted: #9CA3AF;
 }
 .app-shell.light {
   background: #ECEEF2;
   color: #111827;
-  --red: #D9232D;
-  --red-strong: #B91C26;
+  --red: #B91C26;
+  --red-strong: #991B1B;
+  --cta-bg: #D9232D;
+  --cta-hover: #B91C26;
   --line: #E5E7EB;
-  --muted: #6B7280;
+  --muted: #4B5563;
 }
 
 /* Brand Logo */
@@ -243,7 +260,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
 .onboard-dots i { width: 6px; height: 6px; border-radius: 50%; background: #D6D7DC; display: block; }
 .onboard-dots i.selected { width: 8px; height: 8px; background: var(--red); }
 .primary-btn {
-  background: linear-gradient(90deg, #F0354A, #FF4659);
+  background: var(--cta-bg);
   color: #FFFFFF;
   border: 0;
   border-radius: 12px;
@@ -265,15 +282,20 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   align-items: center;
   gap: 6px;
   margin-top: 14px;
-  color: #777A82;
+  color: #4B5563;
   font-size: 12px;
 }
 .welcome-language button {
+  min-height: 44px;
+  min-width: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: transparent;
   border: 0;
   color: #141519;
   font-weight: 700;
-  padding: 4px 6px;
+  padding: 8px 10px;
   border-radius: 6px;
 }
 
@@ -304,7 +326,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   color: #141519;
   font-weight: 800;
 }
-.muted { color: #7C808A; font-size: 12.5px; line-height: 1.48; margin: 0; }
+.muted { color: #4B5563; font-size: 12.5px; line-height: 1.48; margin: 0; }
 .region-search {
   height: 40px;
   border: 1px solid #E5E6EB;
@@ -535,10 +557,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   letter-spacing: -0.8px;
   margin: 0;
 }
-.header-actions { display: flex; align-items: center; gap: 4px; }
+.header-actions { display: flex; align-items: center; gap: 0; }
 .icon-btn {
-  width: 34px;
-  height: 34px;
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
   border: 0;
   display: inline-grid;
   place-items: center;
@@ -563,7 +587,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
 
 /* Home Editorial Feed (Redesigned) */
 .home-topbar {
-  padding: 12px 16px 10px;
+  padding: 10px 10px 8px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -627,6 +651,11 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
 .h-scroll-tabs::-webkit-scrollbar { display: none; }
 .h-scroll-tabs button {
   flex: 0 0 auto;
+  min-height: 44px;
+  min-width: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -645,25 +674,25 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   position: absolute;
   left: 10px;
   right: 10px;
-  bottom: -2px;
+  bottom: 4px;
   height: 2.5px;
   border-radius: 2px;
   background: var(--red);
 }
 .h-scroll-tabs button.cat-all-pill.active {
-  background: var(--red);
+  background: var(--cta-bg);
   color: #FFFFFF;
 }
 .h-scroll-tabs button.cat-all-pill.active:after { display: none; }
 .cat-scroll-cue {
-  width: 34px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   border: 0;
   background: transparent;
   color: var(--muted);
   display: grid;
   place-items: center;
-  flex: 0 0 34px;
+  flex: 0 0 44px;
 }
 
 .home-content {
@@ -708,13 +737,14 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   align-items: center;
   padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(217, 35, 45, 0.12);
-  color: var(--red);
+  background: #FEECEE;
+  color: #B91C26;
   font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 0.4px;
   text-transform: uppercase;
 }
+.app-shell:not(.light) .cat-pill { background: #3B1218; color: #FCA5A5; }
 .cat-pill.green { background: #ECFDF5; color: #15803D; }
 .app-shell:not(.light) .cat-pill.green { background: #0F291E; color: #6EE7B7; }
 .state-pill {
@@ -731,6 +761,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
 
 .ec-body { display: flex; align-items: flex-start; gap: 12px; }
 .ec-copy { flex: 1; min-width: 0; }
+.ec-copy h2,
 .ec-copy h3 {
   font-family: 'Manrope', 'DM Sans', sans-serif;
   font-size: 17px;
@@ -805,7 +836,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   border-radius: 8px;
   border: 1px solid #FDE68A;
   background: #FFF8E1;
-  color: #92400E;
+  color: #78350F;
   font-size: 11.5px;
   font-weight: 600;
 }
@@ -864,7 +895,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   border: 0;
   background: transparent;
   color: var(--muted);
-  padding: 4px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
   display: inline-grid;
   place-items: center;
   border-radius: 50%;
@@ -873,10 +906,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
 .story-count { font-size: 11.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
 .read-story-btn {
   width: 100%;
-  min-height: 40px;
+  min-height: 44px;
   border: 0;
   border-radius: 999px;
-  background: var(--red);
+  background: var(--cta-bg);
   color: #FFFFFF;
   font-size: 13.5px;
   font-weight: 700;
@@ -885,7 +918,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   justify-content: center;
   gap: 6px;
 }
-.read-story-btn:hover { background: var(--red-strong); }
+.read-story-btn:hover { background: var(--cta-hover); }
 
 /* Bottom Navigation */
 .bottom-nav {
@@ -1142,6 +1175,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   background: var(--red);
   flex: 0 0 3.5px;
 }
+.editorial-sec-head h2,
 .editorial-sec-head h3 { font-size: 16px; font-weight: 800; margin: 0; }
 .article-summary { margin: 0 0 18px; }
 .article-summary p { font-size: 15px; line-height: 1.62; color: #E5E7EB; margin: 0 0 10px; }
@@ -1176,9 +1210,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   width: 100%;
   min-height: 44px;
   border-radius: 999px;
-  border: 1px solid rgba(217, 35, 45, 0.32);
+  border: 1px solid rgba(185, 28, 38, 0.35);
   background: #FEF2F2;
-  color: var(--red);
+  color: #B91C26;
   font-size: 13.5px;
   font-weight: 700;
   display: inline-flex;
@@ -1186,13 +1220,13 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   justify-content: center;
   gap: 8px;
 }
-.app-shell:not(.light) .report-cta-btn { background: #28161A; border-color: #5C262C; }
+.app-shell:not(.light) .report-cta-btn { background: #28161A; border-color: #5C262C; color: #FCA5A5; }
 .open-orig-btn {
   width: 100%;
   min-height: 46px;
   border-radius: 999px;
   border: 0;
-  background: var(--red);
+  background: var(--cta-bg);
   color: #FFFFFF;
   font-size: 14.5px;
   font-weight: 700;
@@ -1202,7 +1236,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   justify-content: center;
   gap: 8px;
 }
-.open-orig-btn:hover { background: var(--red-strong); }
+.open-orig-btn:hover { background: var(--cta-hover); }
 .source-card {
   width: 100%;
   display: flex;
@@ -1409,6 +1443,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   border-radius: 2px;
   background: var(--red);
 }
+.search-page > h2,
 .search-page > h3 { font-size: 13px; font-weight: 700; margin: 16px 0 12px; }
 .search-results { display: grid; gap: 10px; }
 .source-result {
@@ -1459,6 +1494,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   flex: 0 0 auto;
 }
 .saved-pills button {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--muted);
@@ -1468,8 +1507,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   font-weight: 700;
 }
 .saved-pills button.active {
-  background: var(--red);
-  border-color: var(--red);
+  background: var(--cta-bg);
+  border-color: var(--cta-bg);
   color: #FFFFFF;
 }
 .saved-page {
@@ -1821,7 +1860,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
 .app-shell.light .app-stage {
   --surface: #FFFFFF;
   --surface-2: #F3F4F6;
-  --muted: #7C808A;
+  --muted: #4B5563;
   --line: rgba(0, 0, 0, 0.085);
   color: #141519;
 }
@@ -1839,6 +1878,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
   color: #111827;
 }
 .app-shell.light .editorial-card:hover { background: #FCFCFD; }
+.app-shell.light .ec-copy h2,
 .app-shell.light .ec-copy h3,
 .app-shell.light .article-title,
 .app-shell.light .page-title-block h1,
@@ -1925,6 +1965,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
 @media (max-width: 390px) {
   .onboarding { padding-left: 18px; padding-right: 18px; }
   .ec-thumb-wrap { width: 84px; min-width: 84px; height: 78px; }
+  .ec-copy h2,
   .ec-copy h3 { font-size: 15.5px; }
   .reel-content { left: 16px; right: 68px; }
   .reel-content h1 { font-size: 19px; }
@@ -2703,7 +2744,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
     `<button class="language-option ${state.language === l.code ? 'selected' : ''}" data-lang="${l.code}"><span><strong>${l.code === 'en' ? 'English' : l.native}</strong><small>${l.name}${l.rtl ? ' · RTL' : ''}</small><small>${l.code === 'en' ? 'Original source language' : 'Experimental translation; quality not validated; original available'}</small></span>${state.language === l.code ? ico('check', 18) : ''}</button>`
   ).join('')}</div>`;
 
-  const newsCard = (n, compact = false, showFilledSave = false, idx = null, total = null) => {
+  const newsCard = (n, compact = false, showFilledSave = false, idx = null, total = null, headingTag = 'h2') => {
     const t = txItem(n);
     const isSaved = state.saved.includes(n.id);
     const copyDir = t.txRtl ? 'rtl-copy' : 'ltr-copy';
@@ -2712,6 +2753,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
     const isGreenCat = ['national', 'india'].includes(String(n.category || '').toLowerCase());
     const dateLabel = formatDateAndAge(n.publishedAt, t.agoLabel);
     const counterLabel = (idx !== null && total !== null) ? `Story ${idx} of ${total}` : '';
+    const hTag = headingTag === 'h3' ? 'h3' : 'h2';
     return `<article class="editorial-card ${compact ? 'compact' : ''}" data-article="${n.id}">
       <div class="ec-top-row">
         <div class="ec-badges">
@@ -2722,7 +2764,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
       </div>
       <div class="ec-body ${copyDir}">
         <div class="ec-copy">
-          <h3>${esc(t.title)}</h3>
+          <${hTag}>${esc(t.title)}</${hTag}>
           ${snippet ? `<p class="ec-snippet">${esc(snippet)}</p>` : ''}
         </div>
         ${hasPermittedImg ? `<div class="ec-thumb-wrap"><img src="${n.image}" alt=""><span class="illustrative-badge">${esc(n.imageCaption || 'Illustrative image')}</span></div>` : ''}
@@ -3047,6 +3089,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
       <button class="cat-scroll-cue" data-action="scroll-cats" aria-label="Scroll categories">${ico('chevron', 16)}</button>
     </div>
     <div class="home-content">
+      <h1 class="sr-only">NEWZZ Editorial News Feed</h1>
       ${feedTxBanner(visible)}
       ${visible.length
         ? `<div class="news-list">${visible.map((n, i) => newsCard(n, false, true, i + 1, visible.length)).join('')}</div>`
@@ -3120,22 +3163,22 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
         <span class="hero-ill-badge">${esc(n.imageCaption || 'Illustrative image')}</span>
       </div>
       <div class="hero-credit"><a href="${esc(n.imageAuthorUrl)}" target="_blank" rel="noopener noreferrer">Photo by ${esc(n.imageAuthor)}</a>${n.imageSourceUrl ? ` • on <a href="${esc(n.imageSourceUrl)}" target="_blank" rel="noopener noreferrer">${esc(n.imageSourceName || 'Unsplash')}</a>` : ''}</div>` : ''}
-      <div class="editorial-sec-head"><i></i><h3>${esc(tr('summary'))}</h3></div>
+      <div class="editorial-sec-head"><i></i><h2>${esc(tr('summary'))}</h2></div>
       <div class="article-summary">
         ${narrativeParas.length ? narrativeParas.map(p => `<p>${esc(p)}</p>`).join('') : `<p>${esc(t.summary || tr('summaryFallback'))}</p>`}
       </div>
       ${verificationNoticeHtml(n, false)}
-      ${keyDetails.length ? `<div class="editorial-sec-head"><i></i><h3>Key Details</h3></div>
+      ${keyDetails.length ? `<div class="editorial-sec-head"><i></i><h2>Key Details</h2></div>
       <div class="key-details-grid">
         ${keyDetails.map(d => `<div class="kd-item">${ico(d.kind === 'date' ? 'clock' : d.kind === 'org' ? 'shield' : 'prefs', 16)}<div><small>${esc(d.label)}</small><span>${esc(d.value)}</span></div></div>`).join('')}
       </div>` : ''}
-      ${t.why ? `<div class="editorial-sec-head"><i></i><h3>${esc(tr('whyMatters'))}</h3></div>
+      ${t.why ? `<div class="editorial-sec-head"><i></i><h2>${esc(tr('whyMatters'))}</h2></div>
       <div class="why-box">${esc(t.why)}</div>` : ''}
       <div class="detail-cta-stack">
         <button class="report-cta-btn" data-action="report">${ico('streak', 17)} Report Issue</button>
         ${primaryUrl ? `<a class="open-orig-btn" href="${esc(primaryUrl)}" target="_blank" rel="noopener noreferrer">Open Original Article ${ico('external', 16)}</a>` : ''}
       </div>
-      <div class="editorial-sec-head"><i></i><h3>${esc(tr('sourcesCitations'))}</h3></div>
+      <div class="editorial-sec-head"><i></i><h2>${esc(tr('sourcesCitations'))}</h2></div>
       <div>${listSources.length ? listSources.map((s, i) =>
         `<a class="citation-row" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">
           <span class="publisher-avatar ${sourceBadgeClass(s.name)}">${esc(s.name.slice(0, 2).toUpperCase())}</span>
@@ -3203,7 +3246,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
         </button>`
       ).join('');
     }
-    return results.map((n, i) => newsCard(n, true, true, i + 1, results.length)).join('');
+    return results.map((n, i) => newsCard(n, true, true, i + 1, results.length, 'h3')).join('');
   };
 
   const searchScreen = () => `<div class="top-bar">
@@ -3223,7 +3266,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
         { key: 'Reels', label: tr('reels') },
         { key: 'Sources', label: tr('tabSources') }
       ].map(t => `<button data-search-tab="${t.key}" class="${state.searchTab === t.key ? 'active' : ''}">${esc(t.label)}</button>`).join('')}</div>
-      <h3>${esc(tr('resultsFor'))} “${esc(state.query || tr('all'))}”</h3>
+      <h2>${esc(tr('resultsFor'))} “${esc(state.query || tr('all'))}”</h2>
       <div class="search-results">${searchResults()}</div>
     </div>
     ${bottomNav()}`;
@@ -3436,7 +3479,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--red); outli
       if (input) {
         input.addEventListener('input', e => {
           state.query = e.target.value;
-          const heading = root.querySelector('.search-page h3');
+          const heading = root.querySelector('.search-page h2');
           if (heading) heading.textContent = `${tr('resultsFor')} “${state.query || tr('all')}”`;
           const results = root.querySelector('.search-results');
           if (results) results.innerHTML = searchResults();
