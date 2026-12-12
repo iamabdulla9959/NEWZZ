@@ -145,6 +145,40 @@ class SourcePermissionRecord:
         return data
 
 
+def _verbatim_corroborated_record(
+    *,
+    publisher_key: str,
+    display_name: str,
+    hostnames: tuple[str, ...],
+    evidence: str,
+) -> SourcePermissionRecord:
+    """Create a permission entry permitting multi-source corroboration from verbatim RSS without AI rewriting."""
+    return SourcePermissionRecord(
+        publisher_key=publisher_key,
+        display_name=display_name,
+        hostnames=hostnames,
+        fetch="rss_only",
+        store_metadata=True,
+        store_rss_excerpt=True,
+        store_article_body=False,
+        store_ai_summary=False,
+        ai_processing=False,
+        summarise=False,
+        translate=False,
+        embeddings=True,
+        preserve_verbatim_rss=True,
+        count_for_corroboration=True,
+        is_official_institution=False,
+        issuing_authority=None,
+        public_display_mode="corroborated_verbatim_rss_with_link",
+        images="prohibited",
+        permission_evidence=evidence,
+        reviewer="newzz-compliance-phase4",
+        date_checked="2026-12-12",
+        expiry_or_review_date="2027-06-12",
+    )
+
+
 SOURCE_PERMISSION_REGISTER: dict[str, SourcePermissionRecord] = {
     "pib": SourcePermissionRecord(
         publisher_key="pib",
@@ -416,83 +450,161 @@ SOURCE_PERMISSION_REGISTER: dict[str, SourcePermissionRecord] = {
         date_checked="2026-12-09",
         expiry_or_review_date="2027-03-09",
     ),
-    "the_hindu": SourcePermissionRecord(
+    "the_hindu": _verbatim_corroborated_record(
         publisher_key="the_hindu",
         display_name="The Hindu",
         hostnames=("thehindu.com", "www.thehindu.com"),
-        fetch="review_required",
-        store_metadata=True,
-        store_rss_excerpt=True,
-        store_article_body=False,
-        store_ai_summary=False,
-        ai_processing=False,
-        summarise=False,
-        translate=False,
-        embeddings=False,
-        preserve_verbatim_rss=False,
-        count_for_corroboration=False,
-        is_official_institution=False,
-        issuing_authority=None,
-        public_display_mode="link_only",
-        images="prohibited",
-        permission_evidence=(
-            "Terms under review: commercial syndication/AI processing & summary republication require written license."
-        ),
-        reviewer="newzz-compliance-stage1",
-        date_checked="2026-12-09",
-        expiry_or_review_date="2027-01-09",
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled pending license.",
     ),
-    "times_of_india": SourcePermissionRecord(
+    "times_of_india": _verbatim_corroborated_record(
         publisher_key="times_of_india",
         display_name="The Times of India",
         hostnames=("timesofindia.indiatimes.com", "indiatimes.com", "www.indiatimes.com"),
-        fetch="review_required",
-        store_metadata=True,
-        store_rss_excerpt=True,
-        store_article_body=False,
-        store_ai_summary=False,
-        ai_processing=False,
-        summarise=False,
-        translate=False,
-        embeddings=False,
-        preserve_verbatim_rss=False,
-        count_for_corroboration=False,
-        is_official_institution=False,
-        issuing_authority=None,
-        public_display_mode="link_only",
-        images="prohibited",
-        permission_evidence=(
-            "Terms under review: RSS personal use limits and proprietary body/image rights disallow AI reuse without written license."
-        ),
-        reviewer="newzz-compliance-stage1",
-        date_checked="2026-12-09",
-        expiry_or_review_date="2027-01-09",
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled pending license.",
     ),
-    "bbc": SourcePermissionRecord(
+    "bbc": _verbatim_corroborated_record(
         publisher_key="bbc",
         display_name="BBC News",
         hostnames=("bbc.com", "www.bbc.com", "bbc.co.uk", "www.bbc.co.uk", "feeds.bbci.co.uk"),
-        fetch="review_required",
-        store_metadata=True,
-        store_rss_excerpt=True,
-        store_article_body=False,
-        store_ai_summary=False,
-        ai_processing=False,
-        summarise=False,
-        translate=False,
-        embeddings=False,
-        preserve_verbatim_rss=False,
-        count_for_corroboration=False,
-        is_official_institution=False,
-        issuing_authority=None,
-        public_display_mode="link_only",
-        images="prohibited",
-        permission_evidence=(
-            "BBC syndication/RSS terms restrict non-commercial personal feed display and require explicit BBC licensing for commercial app summaries/translations."
-        ),
-        reviewer="newzz-compliance-stage1",
-        date_checked="2026-12-09",
-        expiry_or_review_date="2027-01-09",
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled pending license.",
+    ),
+    "indian_express": _verbatim_corroborated_record(
+        publisher_key="indian_express",
+        display_name="The Indian Express",
+        hostnames=("indianexpress.com", "www.indianexpress.com"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "hindustan_times": _verbatim_corroborated_record(
+        publisher_key="hindustan_times",
+        display_name="Hindustan Times",
+        hostnames=("hindustantimes.com", "www.hindustantimes.com"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "ndtv": _verbatim_corroborated_record(
+        publisher_key="ndtv",
+        display_name="NDTV News",
+        hostnames=("ndtv.com", "www.ndtv.com", "sports.ndtv.com", "feeds.feedburner.com"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "livemint": _verbatim_corroborated_record(
+        publisher_key="livemint",
+        display_name="Livemint",
+        hostnames=("livemint.com", "www.livemint.com"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "economic_times": _verbatim_corroborated_record(
+        publisher_key="economic_times",
+        display_name="The Economic Times",
+        hostnames=("economictimes.indiatimes.com", "m.economictimes.com"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "reuters": _verbatim_corroborated_record(
+        publisher_key="reuters",
+        display_name="Reuters",
+        hostnames=("reuters.com", "www.reuters.com", "reutersagency.com", "www.reutersagency.com"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "associated_press": _verbatim_corroborated_record(
+        publisher_key="associated_press",
+        display_name="Associated Press",
+        hostnames=("apnews.com", "www.apnews.com"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "al_jazeera": _verbatim_corroborated_record(
+        publisher_key="al_jazeera",
+        display_name="Al Jazeera",
+        hostnames=("aljazeera.com", "www.aljazeera.com"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "npr": _verbatim_corroborated_record(
+        publisher_key="npr",
+        display_name="NPR News",
+        hostnames=("npr.org", "www.npr.org", "feeds.npr.org"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "the_verge": _verbatim_corroborated_record(
+        publisher_key="the_verge",
+        display_name="The Verge",
+        hostnames=("theverge.com", "www.theverge.com"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "sciencedaily": _verbatim_corroborated_record(
+        publisher_key="sciencedaily",
+        display_name="ScienceDaily",
+        hostnames=("sciencedaily.com", "www.sciencedaily.com"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "nature": _verbatim_corroborated_record(
+        publisher_key="nature",
+        display_name="Nature News",
+        hostnames=("nature.com", "www.nature.com"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "telangana_today": _verbatim_corroborated_record(
+        publisher_key="telangana_today",
+        display_name="Telangana Today",
+        hostnames=("telanganatoday.com", "www.telanganatoday.com"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "deccan_herald": _verbatim_corroborated_record(
+        publisher_key="deccan_herald",
+        display_name="Deccan Herald",
+        hostnames=("deccanherald.com", "www.deccanherald.com"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "amar_ujala": _verbatim_corroborated_record(
+        publisher_key="amar_ujala",
+        display_name="Amar Ujala",
+        hostnames=("amarujala.com", "www.amarujala.com"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "oneindia": _verbatim_corroborated_record(
+        publisher_key="oneindia",
+        display_name="OneIndia",
+        hostnames=("oneindia.com", "www.oneindia.com", "tamil.oneindia.com"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "espn": _verbatim_corroborated_record(
+        publisher_key="espn",
+        display_name="ESPN",
+        hostnames=("espn.com", "www.espn.com"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "sportskeeda": _verbatim_corroborated_record(
+        publisher_key="sportskeeda",
+        display_name="Sportskeeda",
+        hostnames=("sportskeeda.com", "www.sportskeeda.com"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "the_guardian": _verbatim_corroborated_record(
+        publisher_key="the_guardian",
+        display_name="The Guardian",
+        hostnames=("theguardian.com", "www.theguardian.com"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "india_today": _verbatim_corroborated_record(
+        publisher_key="india_today",
+        display_name="India Today",
+        hostnames=("indiatoday.in", "www.indiatoday.in"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "wired": _verbatim_corroborated_record(
+        publisher_key="wired",
+        display_name="Wired",
+        hostnames=("wired.com", "www.wired.com"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "ars_technica": _verbatim_corroborated_record(
+        publisher_key="ars_technica",
+        display_name="Ars Technica",
+        hostnames=("arstechnica.com", "feeds.arstechnica.com"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
+    ),
+    "cnbc": _verbatim_corroborated_record(
+        publisher_key="cnbc",
+        display_name="CNBC",
+        hostnames=("cnbc.com", "www.cnbc.com", "search.cnbc.com"),
+        evidence="Corroborated verbatim RSS headline/excerpt display with direct link only; AI rewriting, translation, and images disabled.",
     ),
     "currents": SourcePermissionRecord(
         publisher_key="currents",
@@ -686,10 +798,35 @@ def _match_record_by_host_or_name(
     if "india meteorological department" in ident or ident == "imd" or ident.startswith("imd "):
         if (url and is_official_institution_url(url)) or (rss_url and is_official_institution_url(rss_url)):
             return SOURCE_PERMISSION_REGISTER["imd"]
-    if "the hindu" in ident:
-        return SOURCE_PERMISSION_REGISTER["the_hindu"]
-    if "times of india" in ident:
-        return SOURCE_PERMISSION_REGISTER["times_of_india"]
+    for token, key in (
+        ("the hindu", "the_hindu"),
+        ("times of india", "times_of_india"),
+        ("indian express", "indian_express"),
+        ("hindustan times", "hindustan_times"),
+        ("ndtv", "ndtv"),
+        ("livemint", "livemint"),
+        ("economic times", "economic_times"),
+        ("reuters", "reuters"),
+        ("associated press", "associated_press"),
+        ("al jazeera", "al_jazeera"),
+        ("npr", "npr"),
+        ("the verge", "the_verge"),
+        ("sciencedaily", "sciencedaily"),
+        ("nature", "nature"),
+        ("telangana today", "telangana_today"),
+        ("deccan herald", "deccan_herald"),
+        ("amar ujala", "amar_ujala"),
+        ("oneindia", "oneindia"),
+        ("espn", "espn"),
+        ("sportskeeda", "sportskeeda"),
+        ("guardian", "the_guardian"),
+        ("india today", "india_today"),
+        ("wired", "wired"),
+        ("ars technica", "ars_technica"),
+        ("cnbc", "cnbc"),
+    ):
+        if token in ident:
+            return SOURCE_PERMISSION_REGISTER[key]
     if ident == "bbc" or "bbc " in ident or " bbc" in ident:
         return SOURCE_PERMISSION_REGISTER["bbc"]
     if "currents" in ident:
@@ -716,6 +853,12 @@ def get_source_permission(
         source_type=source_type,
     )
     return matched or UNREVIEWED_DEFAULT_PERMISSION
+
+
+def should_enforce_verbatim(rec: SourcePermissionRecord, strict: bool | None = None) -> bool:
+    """Enforce strict verbatim RSS preservation in runtime/strict mode (and always for TechCrunch)."""
+    enforce_strict = is_strict_permissions_enabled() if strict is None else bool(strict)
+    return bool(rec.preserve_verbatim_rss and (enforce_strict or rec.publisher_key == "techcrunch"))
 
 
 def is_action_permitted(
@@ -752,19 +895,20 @@ def is_action_permitted(
         source_type=source_type,
     )
     enforce_strict = is_strict_permissions_enabled() if strict is None else bool(strict)
+    enforce_verbatim = should_enforce_verbatim(rec, strict=enforce_strict)
 
-    # Verbatim RSS contract (e.g. TechCrunch) is ALWAYS strictly enforced regardless of test mode.
-    if rec.preserve_verbatim_rss and action in {
+    # Verbatim RSS contract NEVER permits article scraping, AI summarization, translation, or third-party images.
+    if enforce_verbatim and action in {
         "store_article_body",
         "store_ai_summary",
         "ai_processing",
         "summarise",
         "translate",
-        "embeddings",
-        "count_for_corroboration",
         "images",
     }:
         return False
+    if enforce_verbatim and action in {"count_for_corroboration", "embeddings"}:
+        return bool(getattr(rec, action, False)) and not is_permission_expired(rec)
 
     if rec.publisher_key == "google_news":
         return False

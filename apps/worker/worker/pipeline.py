@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 import time
 
@@ -19,13 +20,19 @@ from app.models import (
 from worker.cluster import DEFAULT_THRESHOLD, cluster_article
 from worker.llm import LLMClient
 from worker.summarize import judge_fact_consistency, summarize_articles
-from worker.validate import matches_sensitivity, run_rule_checks
+from worker.validate import (
+    check_banned_words,
+    check_word_count,
+    matches_sensitivity,
+    run_rule_checks,
+)
 from worker.scoring import calculate_objective_score
 from worker.source_permissions import (
     get_official_institution_metadata,
     get_source_permission,
     is_action_permitted,
     is_official_institution_url,
+    should_enforce_verbatim,
 )
 from worker.visuals import assign_card_visuals
 from worker.verify import (
@@ -121,8 +128,16 @@ def process_eligible_clusters(
                 interleaved.append(b[idx_rr])
         idx_rr += 1
     clusters = interleaved
-    print(f"[Pipeline] Found {len(clusters)} eligible clusters to process", flush=True)
-    for idx, cluster in enumerate(clusters):
+    max_per_run = max(1, int(os.getenv("MAX_CLUSTERS_PER_RUN", "45")))
+    clusters_to_process = [
+        cl for cl in clusters
+        if db.query(Card.id).filter(Card.cluster_id == cl.id, Card.verified_status != "rejected").first() is None
+    ][:max_per_run]
+    print(f"[Pipeline] Found {len(clusters)} eligible clusters ({len(clusters_to_process)} unprocessed queued this cycle)", flush=True)
+    for idx, cluster in enumerate(clusters_to_process):
+        articles = db.query(Article).filter(Article.cluster_id == cluster.id).all()
+        if not articles:
+            continue
         if expected_lease_holder is not None and expected_lease_generation is not None:
             from worker.coordination import validate_lease_fencing, renew_lease, StaleLeaseError
             if not validate_lease_fencing(
@@ -142,17 +157,6 @@ def process_eligible_clusters(
                 ttl_seconds=600,
                 expected_generation=expected_lease_generation,
             )
-
-        existing = (
-            db.query(Card)
-            .filter(Card.cluster_id == cluster.id, Card.verified_status != "rejected")
-            .first()
-        )
-        if existing:
-            continue
-        articles = db.query(Article).filter(Article.cluster_id == cluster.id).all()
-        if not articles:
-            continue
         category = articles[0].source.category if articles else "national"
         title_snip = articles[0].title[:50] if articles else "Untitled"
 
@@ -166,7 +170,7 @@ def process_eligible_clusters(
                 rss_url=getattr(art.source, "rss_url", None),
                 source_type=getattr(art.source, "source_type", None),
             )
-            if perm.preserve_verbatim_rss:
+            if should_enforce_verbatim(perm):
                 verbatim_articles.append(art)
                 continue
             can_ai = is_action_permitted(
@@ -190,7 +194,7 @@ def process_eligible_clusters(
         if not permitted_articles:
             # Never call LLM summarization or fact judge when no article permits AI processing
             if verbatim_articles:
-                v_art = verbatim_articles[0]
+                v_art = max(verbatim_articles, key=lambda a: len((a.raw_text or "").strip()))
                 card = _build_card(
                     cluster,
                     articles,
@@ -200,7 +204,95 @@ def process_eligible_clusters(
                         "category": category,
                     },
                 )
-                queue_reasons = ["verbatim_rss_only_no_ai_modification"]
+                all_pubs = [a.published_at for a in articles if a.published_at]
+                first_reported_at = min(all_pubs) if all_pubs else None
+                card.published_at = first_reported_at or v_art.published_at
+                card.impact_evidence = {
+                    "summary_supporting_article_ids": [],
+                    "summary_supporting_sources": [],
+                    "verbatim_rss_preserved": True,
+                }
+                # Publish corroborated multi-source verbatim RSS directly without LLM alteration
+                from worker.verify import count_independent_sources
+                corroborating_refs = [
+                    SourceRef(
+                        source_id=a.source_id,
+                        trust_tier=a.source.trust_tier,
+                        name=a.source.name,
+                        verified_local_source=bool(getattr(a.source, "verified_local_source", False)),
+                        wire_attribution=getattr(a, "wire_attribution", None),
+                        text=f"{a.title}\n{a.raw_text}",
+                        headline=a.title,
+                        url=a.url,
+                        official_institution=is_official_institution_url(a.url),
+                        permitted_for_corroboration=is_action_permitted(
+                            "count_for_corroboration",
+                            source_id=a.source_id,
+                            source_name=getattr(a.source, "name", None),
+                            url=a.url,
+                            rss_url=getattr(a.source, "rss_url", None),
+                            source_type=getattr(a.source, "source_type", None),
+                        ),
+                    )
+                    for a in verbatim_articles
+                ]
+                permitted_corroboration_refs = [r for r in corroborating_refs if r.permitted_for_corroboration]
+                ind_groups = count_independent_sources(permitted_corroboration_refs)
+                has_trusted_pub = any(
+                    str(r.trust_tier).strip() in ("1", "2", "2.0") or r.trust_tier in (1, 2)
+                    for r in permitted_corroboration_refs
+                )
+                combined_v = " ".join([card.headline, card.summary] + [a.title for a in verbatim_articles])
+                v_reasons: list[str] = []
+                if card.summary:
+                    wc_res = check_word_count(card.summary)
+                    bw_res = check_banned_words(card.summary)
+                    v_reasons.extend(wc_res.reasons)
+                    v_reasons.extend(bw_res.reasons)
+                if cluster.flagged_conflict:
+                    v_reasons.append("flagged_conflict")
+                if matches_sensitivity(combined_v):
+                    v_reasons.append("sensitivity_keyword")
+
+                from packages.ranking_engine.feed_ranking_engine import is_minor_foreign_earthquake
+                if is_minor_foreign_earthquake(card.headline, card.summary, sources=articles, state=card.state):
+                    v_reasons.append("minor_foreign_earthquake_excluded")
+
+                db.add(card)
+                db.flush()
+                _attach_sources(card, articles)
+
+                if len(ind_groups) >= 2 and has_trusted_pub and not v_reasons:
+                    _apply_dynamic_ranking(
+                        card,
+                        articles,
+                        conflict_detected=False,
+                        source_count=len(ind_groups),
+                        is_developing=False,
+                        merge_dims=False,
+                    )
+                    card.verification_type = "cross_verified"
+                    card.verified_status = "published"
+                    if card.newzz_published_at is None:
+                        card.newzz_published_at = datetime.now(timezone.utc)
+                    db.commit()
+                    produced.append(card.id)
+                    print(f"[Pipeline] -> Corroborated verbatim RSS published ({len(ind_groups)} sources): '{card.headline}'", flush=True)
+                    continue
+                queue_reasons = ["verbatim_rss_only_no_ai_modification", *v_reasons]
+                card.verified_status = "pending_review"
+                db.add(
+                    ReviewQueueItem(
+                        id=new_id(),
+                        card_id=card.id,
+                        reasons=queue_reasons,
+                        source_excerpts=_excerpts(verbatim_articles),
+                        status="pending",
+                    )
+                )
+                db.commit()
+                produced.append(card.id)
+                continue
             else:
                 card = _build_card(
                     cluster,
@@ -343,54 +435,14 @@ def process_eligible_clusters(
         card.objective_score = obj_score
         card.impact_keywords_count = impact_hits
 
-        try:
-            from packages.ranking_engine.importance_engine import ImportanceEngine
-            from packages.ranking_engine.urgency_engine import UrgencyEngine
-            from packages.ranking_engine.verification_engine import VerificationEngine
-            from packages.ranking_engine.feed_ranking_engine import FeedRankingEngine
-            from packages.ranking_engine.freshness_engine import FreshnessEngine
-
-            dims, imp_score = ImportanceEngine.analyze_event_text(
-                title=card.headline,
-                summary=card.summary,
-                category=card.category,
-            )
-            urg_score, _ = UrgencyEngine.calculate_urgency(
-                title=card.headline,
-                summary=card.summary,
-                is_developing=True,
-            )
-            ver_score, ver_meta = VerificationEngine.calculate_verification(
-                sources=[{"name": getattr(a.source, "name", "Wire"), "url": getattr(a, "url", ""), "tier": getattr(a.source, "trust_tier", "2")} for a in articles],
-                conflict_detected=cluster.flagged_conflict,
-            )
-            frsh_score = FreshnessEngine.calculate_freshness(
-                published_at=card.published_at,
-                current_time=datetime.now(timezone.utc)
-            )
-
-            scoring_out = FeedRankingEngine.compute_final_score(
-                objective_importance=imp_score,
-                urgency=urg_score,
-                freshness=frsh_score,
-                personal_relevance=25.0,
-                verification_confidence=ver_score,
-                dimensions=dims,
-                source_count=len(articles),
-                tier1_count=ver_meta.get("tier1_source_count", 0),
-            )
-            card.importance_score = imp_score
-            card.urgency_score = urg_score
-            card.freshness_score = frsh_score
-            card.verification_score = ver_score
-            card.personal_relevance_score = 25.0
-            card.final_feed_score = scoring_out.final_feed_score
-            card.priority_reason = scoring_out.priority_reason
-            merged_evidence = dict(card.impact_evidence) if isinstance(card.impact_evidence, dict) else {}
-            merged_evidence.update(dims.model_dump())
-            card.impact_evidence = merged_evidence
-        except Exception as rank_err:
-            print(f"[Pipeline] Ranking engine fallback warning: {rank_err}", flush=True)
+        _apply_dynamic_ranking(
+            card,
+            articles,
+            conflict_detected=bool(cluster.flagged_conflict),
+            source_count=len(articles),
+            is_developing=True,
+            merge_dims=True,
+        )
 
         if reasons:
             card.verified_status = "pending_review"
@@ -430,6 +482,73 @@ def process_eligible_clusters(
         db.commit()
         produced.append(card.id)
     return produced
+
+
+def _apply_dynamic_ranking(
+    card: Card,
+    articles: list[Article],
+    *,
+    conflict_detected: bool,
+    source_count: int,
+    is_developing: bool,
+    merge_dims: bool,
+) -> None:
+    """Compute and attach multi-dimensional ranking scores to a built card."""
+    try:
+        from packages.ranking_engine.importance_engine import ImportanceEngine
+        from packages.ranking_engine.urgency_engine import UrgencyEngine
+        from packages.ranking_engine.verification_engine import VerificationEngine
+        from packages.ranking_engine.feed_ranking_engine import FeedRankingEngine
+        from packages.ranking_engine.freshness_engine import FreshnessEngine
+
+        dims, imp_score = ImportanceEngine.analyze_event_text(
+            title=card.headline,
+            summary=card.summary,
+            category=card.category,
+        )
+        urg_score, _ = UrgencyEngine.calculate_urgency(
+            title=card.headline,
+            summary=card.summary,
+            is_developing=is_developing,
+        )
+        ver_score, ver_meta = VerificationEngine.calculate_verification(
+            sources=[
+                {
+                    "name": getattr(a.source, "name", "Wire"),
+                    "url": getattr(a, "url", ""),
+                    "tier": getattr(a.source, "trust_tier", "2"),
+                }
+                for a in articles
+            ],
+            conflict_detected=conflict_detected,
+        )
+        frsh_score = FreshnessEngine.calculate_freshness(
+            published_at=card.published_at,
+            current_time=datetime.now(timezone.utc),
+        )
+        scoring_out = FeedRankingEngine.compute_final_score(
+            objective_importance=imp_score,
+            urgency=urg_score,
+            freshness=frsh_score,
+            personal_relevance=25.0,
+            verification_confidence=ver_score,
+            dimensions=dims,
+            source_count=source_count,
+            tier1_count=ver_meta.get("tier1_source_count", 0),
+        )
+        card.importance_score = imp_score
+        card.urgency_score = urg_score
+        card.freshness_score = frsh_score
+        card.verification_score = ver_score
+        card.personal_relevance_score = 25.0
+        card.final_feed_score = scoring_out.final_feed_score
+        card.priority_reason = scoring_out.priority_reason
+        if merge_dims:
+            merged_evidence = dict(card.impact_evidence) if isinstance(card.impact_evidence, dict) else {}
+            merged_evidence.update(dims.model_dump())
+            card.impact_evidence = merged_evidence
+    except Exception as rank_err:
+        print(f"[Pipeline] Ranking engine fallback warning: {rank_err}", flush=True)
 
 
 def _build_card(cluster: StoryCluster, articles: list[Article], summary_json: dict) -> Card:

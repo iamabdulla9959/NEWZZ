@@ -5,9 +5,115 @@ Computes the FINAL_FEED_SCORE (0..100) using the centralized configurable formul
 Generates evidence-backed, human-readable explanations (priority_reason) for why a card ranks where it does.
 """
 
+import re
 from typing import Any, Dict, List, Optional
 from .config import RankingConfig
 from .models import ObjectiveDimensions, StoryScoringOutput
+
+
+_INDIAN_PLACE_RE = re.compile(
+    r"\b(india|indian|andhra pradesh|arunachal|assam|bihar|chhattisgarh|goa|gujarat|haryana|"
+    r"himachal|jharkhand|karnataka|kerala|madhya pradesh|maharashtra|manipur|meghalaya|mizoram|"
+    r"nagaland|odisha|punjab|rajasthan|sikkim|tamil nadu|telangana|tripura|uttar pradesh|"
+    r"uttarakhand|west bengal|delhi|new delhi|mumbai|chennai|kolkata|bengaluru|hyderabad|"
+    r"jammu|kashmir|ladakh|puducherry|chandigarh|lakshadweep|andaman|nicobar|bay of bengal|arabian sea)\b",
+    re.IGNORECASE,
+)
+_QUAKES_MAG_RE = re.compile(
+    r"\b(?:m|magnitude)\s*([0-9]+(?:\.[0-9]+)?)\b|\b([0-9]+(?:\.[0-9]+)?)\s+magnitude\b",
+    re.IGNORECASE,
+)
+_DISASTER_TOPIC_RE = re.compile(
+    r"\b(earthquake|quake|seismic|aftershock|tremor|volcano|eruption|tsunami|cyclone|hurricane|"
+    r"typhoon|wildfire|landslide|avalanche|flash flood|severe flood|flooding|seismic hazard|usgs)\b",
+    re.IGNORECASE,
+)
+_MASS_CASUALTY_OR_EMERGENCY_RE = re.compile(
+    r"\b(death toll|dead|killed|fatalities|casualt|thousands (?:displaced|affected|evacuated)|"
+    r"hundreds (?:dead|killed|displaced|injured)|state of emergency|emergency declared|red alert|"
+    r"orange alert|evacuation order|mandatory evacuation|building collapse)\b",
+    re.IGNORECASE,
+)
+
+
+def _source_names_blob(sources: Any) -> str:
+    if not sources:
+        return ""
+    parts: List[str] = []
+    for s in sources:
+        if isinstance(s, dict):
+            parts.append(str(s.get("name") or ""))
+        else:
+            parts.append(str(getattr(s, "name", "") or ""))
+    return " ".join(parts).lower()
+
+
+def _is_indian_story(text: str, state: Optional[str] = None, sources_blob: str = "") -> bool:
+    st = (state or "").strip().lower()
+    if st in {"in", "india"} or bool(_INDIAN_PLACE_RE.search(st)):
+        return True
+    if any(tok in sources_blob for tok in ("imd", "india meteorological", "ndma", "sachet")):
+        return True
+    return bool(_INDIAN_PLACE_RE.search(text))
+
+
+def is_minor_foreign_earthquake(
+    headline: str,
+    summary: str = "",
+    sources: Any = None,
+    state: Optional[str] = None,
+) -> bool:
+    """True for foreign minor USGS/seismic readings (< M6.0) without casualties or emergency alerts."""
+    text = f"{headline or ''} {summary or ''}"
+    src_blob = _source_names_blob(sources)
+    is_seismic = bool(re.search(r"\b(earthquake|quake|seismic)\b", text, re.IGNORECASE)) or "usgs" in src_blob
+    if not is_seismic:
+        return False
+    if _is_indian_story(text, state=state, sources_blob=src_blob):
+        return False
+    if _MASS_CASUALTY_OR_EMERGENCY_RE.search(text):
+        return False
+    m = _QUAKES_MAG_RE.search(text)
+    if m:
+        mag = float(m.group(1) or m.group(2))
+        if mag < 6.0:
+            return True
+    if "usgs" in src_blob and "pager assessment was green" in text.lower() and not m:
+        return True
+    return False
+
+
+def is_disaster_demoted_to_bottom(
+    headline: str,
+    summary: str = "",
+    sources: Any = None,
+    state: Optional[str] = None,
+    urgency_score: float = 0.0,
+) -> bool:
+    """Place disaster/seismic/hazard feeds at the bottom unless they are severe active Indian or mass-casualty emergencies."""
+    text = f"{headline or ''} {summary or ''}"
+    src_blob = _source_names_blob(sources)
+    is_hazard = bool(_DISASTER_TOPIC_RE.search(text)) or any(k in src_blob for k in ("usgs", "ndma", "imd"))
+    if not is_hazard:
+        return False
+
+    # Keep severe active Indian emergencies (Red/Orange NDMA/IMD alerts or evacuation/casualties inside India) near top
+    if _is_indian_story(text, state=state, sources_blob=src_blob) and (
+        urgency_score >= 75.0 or bool(_MASS_CASUALTY_OR_EMERGENCY_RE.search(text))
+    ):
+        return False
+
+    # Keep genuine mass-casualty / declared national disaster crises eligible for normal ranking
+    if urgency_score >= 90.0 or bool(
+        re.search(
+            r"\b(death toll|thousands (?:displaced|affected|evacuated)|hundreds (?:dead|killed)|state of emergency|declared an emergency)\b",
+            text,
+            re.IGNORECASE,
+        )
+    ):
+        return False
+
+    return True
 
 
 class FeedRankingEngine:

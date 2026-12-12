@@ -150,18 +150,35 @@ GDELT_URL = "https://api.gdeltproject.org/api/v2/doc/doc"
 def parse_datetime(value: str | None) -> datetime | None:
     if not value:
         return None
+    raw = str(value).strip()
+    if not raw:
+        return None
+    # Normalize common Indian / feed timezone abbreviations for RFC 2822 / strptime parsing
+    tz_map = {"IST": "+0530", "UTC": "+0000", "GMT": "+0000"}
+    parts = raw.split()
+    if parts and parts[-1].upper() in tz_map:
+        raw = " ".join([*parts[:-1], tz_map[parts[-1].upper()]])
     try:
-        dt = parsedate_to_datetime(value)
+        dt = parsedate_to_datetime(raw)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
-        return dt
+        return dt.astimezone(timezone.utc)
     except (TypeError, ValueError):
+        pass
+    try:
+        normalized = raw.replace("Z", "+00:00")
+        parsed = datetime.fromisoformat(normalized)
+        dt = parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        pass
+    for fmt in ("%d %b %Y %H:%M:%S %z", "%d %b %Y %H:%M:%S", "%Y-%m-%d %H:%M:%S"):
         try:
-            normalized = value.replace("Z", "+00:00")
-            parsed = datetime.fromisoformat(normalized)
-            return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-        except (TypeError, ValueError):
-            return None
+            dt = datetime.strptime(raw, fmt)
+            return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+        except ValueError:
+            continue
+    return None
 
 
 def sanitize_article_text(text: str) -> str:
@@ -284,6 +301,11 @@ def ingest_rss_source(
             allow_translate = _perm_check("translate", source, url=url)
             if not allow_rss_excerpt:
                 text = ""
+
+            from packages.ranking_engine.feed_ranking_engine import is_minor_foreign_earthquake
+            if is_minor_foreign_earthquake(title, text, sources=[source], state=source.region):
+                continue
+
             if not text and url and allow_body:
                 try:
                     art_resp = http.get(url, timeout=10.0)
@@ -304,7 +326,7 @@ def ingest_rss_source(
                 except Exception as exc:
                     logger.debug("Could not fetch fallback article text for %s: %s", url, exc)
             # Strict publication date extraction: NEVER replace missing publication time with update time
-            raw_pub = entry.get("published")
+            raw_pub = entry.get("published") or entry.get("dc:date") or entry.get("date")
             published = parse_datetime(str(raw_pub) if raw_pub else None)
             if not published:
                 parsed_pub_struct = entry.get("published_parsed")

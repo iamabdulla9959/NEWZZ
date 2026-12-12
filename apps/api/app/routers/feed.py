@@ -166,7 +166,11 @@ def get_feed(
     candidates = query.all()
 
     now = datetime.now(timezone.utc)
-    from packages.ranking_engine.feed_ranking_engine import FeedRankingEngine
+    from packages.ranking_engine.feed_ranking_engine import (
+        FeedRankingEngine,
+        is_disaster_demoted_to_bottom,
+        is_minor_foreign_earthquake,
+    )
     from packages.ranking_engine.freshness_engine import FreshnessEngine
     from packages.ranking_engine.importance_engine import ImportanceEngine
     from packages.ranking_engine.relevance_engine import RelevanceEngine
@@ -176,6 +180,12 @@ def get_feed(
 
     scored_cards: list[Card] = []
     seen_cluster_keys: dict[tuple[str, str], Card] = {}
+    seen_headline_keys: set[str] = set()
+
+    def _norm_headline_key(text: str) -> str:
+        cleaned = re.sub(r"[^a-z0-9\s]", " ", (text or "").lower())
+        tokens = [w for w in cleaned.split() if len(w) >= 3]
+        return " ".join(tokens[:12])
 
     for card in candidates:
         sources_list = card.sources or []
@@ -183,6 +193,13 @@ def get_feed(
         # Never serialize a published badge when the stored source links cannot
         # establish two independent, direct publishers.
         if not verification["eligible"] or card.verification_type == "flagged_conflict":
+            continue
+        if is_minor_foreign_earthquake(
+            card.headline,
+            card.summary or "",
+            sources=sources_list,
+            state=card.state,
+        ):
             continue
         # 1. Importance (0..100) - Dynamic contextual multi-dimensional evaluation
         dims, imp = ImportanceEngine.analyze_event_text(card.headline, card.summary, card.category)
@@ -249,7 +266,7 @@ def get_feed(
         card.final_feed_score = scoring_out.final_feed_score
         card.priority_reason = scoring_out.priority_reason
 
-        # Deduplicate per cluster, keeping highest scoring representation
+        # Deduplicate per cluster AND normalized headline, keeping highest scoring representation
         cluster_key = card.cluster_id or card.id
         if cluster_key in seen_cluster_keys:
             if card.final_feed_score > seen_cluster_keys[cluster_key].final_feed_score:
@@ -257,7 +274,10 @@ def get_feed(
         else:
             seen_cluster_keys[cluster_key] = card
 
-    # Authoritative Final Ranking Order: user-state priority (if looking at state news), then final_feed_score DESC, published_at DESC, created_at DESC
+    # Authoritative Final Ranking Order:
+    # 1) Non-disaster news & severe active Indian emergencies first (routine/foreign disasters at the bottom)
+    # 2) User-state priority (when viewing strictly state category)
+    # 3) final_feed_score DESC, published_at DESC, created_at DESC
     def _state_priority(c: Card) -> int:
         if state and c.state and c.state.strip().lower() == state.strip().lower():
             return 2  # exact state match
@@ -265,9 +285,19 @@ def get_feed(
             return 1  # mentioned in headline or district
         return 0
 
-    unique_rows = sorted(
+    def _is_demoted_disaster(c: Card) -> bool:
+        return is_disaster_demoted_to_bottom(
+            c.headline,
+            c.summary or "",
+            sources=c.sources or [],
+            state=c.state,
+            urgency_score=float(getattr(c, "urgency_score", 0.0) or 0.0),
+        )
+
+    ranked_rows = sorted(
         seen_cluster_keys.values(),
         key=lambda c: (
+            0 if _is_demoted_disaster(c) else 1,
             _state_priority(c) if is_strictly_state_cat else 0,
             c.final_feed_score,
             c.published_at.timestamp() if c.published_at else 0.0,
@@ -275,6 +305,14 @@ def get_feed(
         ),
         reverse=True,
     )
+    unique_rows: list[Card] = []
+    for c in ranked_rows:
+        h_key = _norm_headline_key(c.headline)
+        if h_key and h_key in seen_headline_keys:
+            continue
+        if h_key:
+            seen_headline_keys.add(h_key)
+        unique_rows.append(c)
 
     total = len(unique_rows)
     rows = unique_rows[offset : offset + limit]

@@ -394,7 +394,7 @@ def translate_card_record(
         }
 
     # Check source-permission register: block translation if any source requires verbatim RSS or disallows translate
-    from worker.source_permissions import get_source_permission, is_action_permitted
+    from worker.source_permissions import get_source_permission, is_action_permitted, should_enforce_verbatim
 
     card_sources = list(getattr(card, "sources", None) or [])
     for csrc in card_sources:
@@ -403,7 +403,7 @@ def translate_card_record(
             source_name=getattr(csrc, "name", None),
             url=getattr(csrc, "url", None),
         )
-        if perm.preserve_verbatim_rss or not is_action_permitted(
+        if should_enforce_verbatim(perm) or not is_action_permitted(
             "translate",
             source_id=getattr(csrc, "source_id", None),
             source_name=getattr(csrc, "name", None),

@@ -199,8 +199,23 @@ class ImportanceEngine:
         else:
             dims.human_impact = DimensionEvidence(score=0.0, evidence="No mass casualty or displacement reported")
 
+        # Contextual check: Routine/minor seismic bulletin (e.g., USGS PAGER green / < M6.0 / zero casualties)
+        _mag_match = re.search(
+            r"\b(?:m|magnitude)\s*([0-9]+(?:\.[0-9]+)?)\b|\b([0-9]+(?:\.[0-9]+)?)\s+magnitude\b",
+            combined,
+        )
+        _quake_mag = float(_mag_match.group(1) or _mag_match.group(2)) if _mag_match else None
+        is_routine_seismic_bulletin = bool(
+            re.search(r"\b(earthquake|seismic|aftershock)\b", combined)
+            and casualty_count is None
+            and not re.search(r"\b(death toll|killed|dead|thousands|hundreds|collapsed|evacuat|state of emergency|emergency declared|tsunami warning|red alert|orange alert)\b", combined)
+            and ("pager assessment was green" in combined or "pager: green" in combined or (_quake_mag is not None and _quake_mag < 6.5) or "usgs" in combined)
+        )
+
         # 2. Public Safety / Life (0..20)
-        if re.search(r"\b(cyclone|earthquake|tsunami|flash flood|major flood|flooding|evacuat|landslide|toxic leak|chemical spill|toxic plume|state of emergency|emergency declared|air pollution|aqi severe|grap stage)\b", combined):
+        if is_routine_seismic_bulletin:
+            dims.safety_impact = DimensionEvidence(score=4.0, evidence="Routine seismic telemetry; no reported casualties or severe alert")
+        elif re.search(r"\b(cyclone|earthquake|tsunami|flash flood|major flood|flooding|evacuat|landslide|toxic leak|chemical spill|toxic plume|state of emergency|emergency declared|air pollution|aqi severe|grap stage)\b", combined):
             dims.safety_impact = DimensionEvidence(score=18.0, evidence="Active natural disaster or life safety threat")
         elif re.search(r"\b(epidemic|disease outbreak|virus outbreak|fire breaks out|building collapse|terror attack|strike on|emergency room diversion|ambulances diverted|patient.*offline)\b", combined):
             dims.safety_impact = DimensionEvidence(score=15.0, evidence="Serious acute danger to public life/safety")
@@ -214,8 +229,8 @@ class ImportanceEngine:
 
         # 3. Geographic / Scale (0..15)
         cat = category.lower()
-        if is_isolated_incident:
-            dims.geographic_impact = DimensionEvidence(score=2.0, evidence="Localized local traffic or safety incident")
+        if is_isolated_incident or is_routine_seismic_bulletin:
+            dims.geographic_impact = DimensionEvidence(score=2.0, evidence="Localized or routine telemetry scope")
         elif re.search(r"\b(global|international|world|nepal|cross-border|foreign|un security council|brics summit|unsc|multilateral|nato)\b", combined) or cat == "international":
             dims.geographic_impact = DimensionEvidence(score=14.0, evidence="International or multi-country scope")
         elif re.search(r"\b(nationwide|across india|union cabinet|parliament|prime minister|supreme court)\b", combined) or cat == "national":
@@ -232,7 +247,7 @@ class ImportanceEngine:
             dims.economic_impact = DimensionEvidence(score=0.0, evidence="No macroeconomic consequence")
         elif re.search(r"\b(market crash|sensex plunges|recession|gdp contracted|sanctions imposed|bank collapse|tariff war)\b", combined):
             dims.economic_impact = DimensionEvidence(score=9.0, evidence="Critical macro financial disruption")
-        elif re.search(r"\b(union budget|interest rate|repo rate|inflation surges|tax bill|trade agreement|currency settlement|liquidity boost|food supply|commodity prices)\b", combined):
+        elif re.search(r"\b(union budget|interest rate|repo rate|inflation surges|tax bill|trade agreement|fta|free trade|rbi|sebi|currency settlement|liquidity boost|food supply|commodity prices|financial data|gdp)\b", combined):
             dims.economic_impact = DimensionEvidence(score=7.0, evidence="Major national economic or trade policy")
         elif re.search(r"\b(derailment|chemical spill|toxic plume|hazardous waste|factory explosion|building collapse)\b", combined):
             dims.economic_impact = DimensionEvidence(score=5.0, evidence="Major industrial or disaster damage")
@@ -244,8 +259,8 @@ class ImportanceEngine:
         # 5. Government / Policy Impact (0..10)
         if re.search(r"\b(law passed|bill enacted|constitutional amendment|general election|ordinance promulgated)\b", combined):
             dims.policy_impact = DimensionEvidence(score=10.0, evidence="Statutory enactment or major election")
-        elif re.search(r"\b(cabinet approves|policy unveiled|statutory framework|supreme court rules|high court refuses|treaty signed)\b", combined):
-            dims.policy_impact = DimensionEvidence(score=7.0, evidence="Executive approval, treaty, or high court ruling")
+        elif re.search(r"\b(cabinet approves|policy unveiled|statutory framework|mandates|regulatory|rules|supreme court rules|high court refuses|treaty signed|summit)\b", combined):
+            dims.policy_impact = DimensionEvidence(score=7.0, evidence="Executive approval, treaty, or regulatory decision")
         elif re.search(r"\b(assembly session|mlas suspended|protest march|party demands)\b", combined):
             dims.policy_impact = DimensionEvidence(score=3.0, evidence="Legislative debate or political positioning")
         else:

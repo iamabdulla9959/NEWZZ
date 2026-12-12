@@ -1,0 +1,213 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.db import Base, get_db
+from app.main import app
+from app.models import Article, Card, CardSource, Source, StoryCluster, new_id
+from worker.ingest import parse_datetime
+from worker.pipeline import cluster_unassigned_articles, evaluate_cluster, process_eligible_clusters
+
+
+@pytest.fixture()
+def db(tmp_path):
+    db_file = tmp_path / "disaster_verbatim.db"
+    engine = create_engine(f"sqlite:///{db_file.as_posix()}", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=engine)
+    TestSession = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    session = TestSession()
+
+    def override_get_db():
+        s = TestSession()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        yield session
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        session.close()
+        engine.dispose()
+
+
+client = TestClient(app)
+
+
+class _SpyNoLLM:
+    def __init__(self):
+        self.summarize_calls = []
+
+    def complete_json(self, system: str, user: str) -> dict:
+        self.summarize_calls.append(user)
+        return {}
+
+
+def test_minor_foreign_quake_excluded_and_routine_disasters_placed_last(db):
+    usgs = Source(id=new_id(), name="USGS Significant Earthquakes", category="international", trust_tier="1", is_active=True)
+    pib = Source(id=new_id(), name="PIB India", category="national", trust_tier="1", is_active=True)
+    imd = Source(id=new_id(), name="IMD", category="national", trust_tier="1", is_active=True)
+    db.add_all([usgs, pib, imd])
+    db.flush()
+
+    now = datetime.now(timezone.utc)
+
+    def _add_card(src, headline, summary, cat, state=None):
+        cl = StoryCluster(id=new_id(), title_hint=headline, eligible=True)
+        db.add(cl)
+        db.flush()
+        c = Card(
+            id=new_id(),
+            cluster_id=cl.id,
+            headline=headline,
+            summary=summary,
+            category=cat,
+            state=state,
+            verified_status="published",
+            verification_type="official_source",
+            published_at=now,
+            created_by="live_pipeline",
+        )
+        db.add(c)
+        db.flush()
+        url_map = {
+            "USGS": "https://earthquake.usgs.gov/earthquakes/eventpage/1",
+            "PIB": "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1",
+            "IMD": "https://mausam.imd.gov.in/imd_latest/contents/cyclone.php",
+        }
+        key = "USGS" if "USGS" in src.name else ("IMD" if "IMD" in src.name else "PIB")
+        db.add(CardSource(id=new_id(), card_id=c.id, source_id=src.id, name=src.name, url=url_map[key], trust_tier="1"))
+        return c
+
+    c_minor = _add_card(
+        usgs,
+        "Magnitude 3.9 Earthquake Strikes Commerce, California",
+        "A magnitude 3.9 earthquake occurred near Commerce, California. The USGS PAGER assessment was green.",
+        "international",
+    )
+    c_major_foreign = _add_card(
+        usgs,
+        "Magnitude 6.7 earthquake strikes Peru",
+        "A magnitude 6.7 earthquake occurred near Carhuamayo, Peru. The USGS PAGER assessment was green.",
+        "international",
+    )
+    c_national = _add_card(
+        pib,
+        "RBI announces new digital trade liquidity framework",
+        "Reserve Bank of India announced an updated liquidity corridor for domestic exporters and banks.",
+        "business",
+        state="IN",
+    )
+    c_indian_emergency = _add_card(
+        imd,
+        "Red Alert Cyclone Warning Issued Along Odisha Coast; Evacuations Ordered",
+        "Severe cyclone red alert in Odisha with mandatory evacuation orders across coastal districts.",
+        "national",
+        state="Odisha",
+    )
+    db.commit()
+
+    resp = client.get("/feed", params={"limit": 20})
+    assert resp.status_code == 200
+    ids = [it["id"] for it in resp.json()["items"]]
+
+    assert c_minor.id not in ids
+    assert c_indian_emergency.id in ids
+    assert c_national.id in ids
+    assert c_major_foreign.id in ids
+    # National/business and Indian emergency MUST precede foreign disaster bulletin
+    assert ids.index(c_national.id) < ids.index(c_major_foreign.id)
+    assert ids.index(c_indian_emergency.id) < ids.index(c_major_foreign.id)
+
+
+def test_corroborated_verbatim_rss_publishes_without_llm(monkeypatch, db):
+    monkeypatch.setenv("ENFORCE_SOURCE_PERMISSIONS", "1")
+    hindu = Source(id=new_id(), name="The Hindu", category="tech", trust_tier="1", source_type="rss", rss_url="https://www.thehindu.com/rss", is_active=True)
+    bbc = Source(id=new_id(), name="BBC News", category="tech", trust_tier="1", source_type="rss", rss_url="https://feeds.bbci.co.uk/news/technology/rss.xml", is_active=True)
+    db.add_all([hindu, bbc])
+    db.flush()
+
+    now = datetime.now(timezone.utc)
+    a1 = Article(
+        id=new_id(),
+        source_id=hindu.id,
+        url="https://www.thehindu.com/sci-tech/technology/india-semiconductor-fab-launch/1.ece",
+        title="India commissions first commercial semiconductor fabrication facility in Gujarat",
+        raw_text="India commissioned its commercial chip fab facility in Gujarat with multiple domestic electronics partners.",
+        category="tech",
+        published_at=now,
+    )
+    a2 = Article(
+        id=new_id(),
+        source_id=bbc.id,
+        url="https://www.bbc.com/news/technology-india-semiconductor-fab-launch",
+        title="India launches commercial semiconductor fabrication plant in Gujarat",
+        raw_text="Indian electronics officials opened the commercial semiconductor manufacturing plant in Gujarat on Friday.",
+        category="tech",
+        published_at=now,
+    )
+    db.add_all([a1, a2])
+    db.commit()
+
+    assert cluster_unassigned_articles(db) == 2
+    clusters = db.query(StoryCluster).all()
+    assert len(clusters) == 1
+    evaluate_cluster(db, clusters[0])
+    assert clusters[0].eligible is True
+
+    spy = _SpyNoLLM()
+    produced = process_eligible_clusters(db, spy)
+    assert spy.summarize_calls == []
+    assert len(produced) == 1
+
+    card = db.query(Card).filter(Card.id == produced[0]).one()
+    assert card.verified_status == "published"
+    assert card.verification_type == "cross_verified"
+    assert card.impact_evidence["verbatim_rss_preserved"] is True
+
+    feed = client.get("/feed", params={"categories": "tech", "limit": 10}).json()
+    assert len(feed["items"]) == 1
+    assert feed["items"][0]["id"] == card.id
+
+
+def test_duplicate_headlines_deduplicated_and_ist_dates_parsed(db):
+    pib = Source(id=new_id(), name="PIB India", category="national", trust_tier="1", is_active=True)
+    db.add(pib)
+    db.flush()
+
+    now = datetime.now(timezone.utc)
+    for idx in range(2):
+        cl = StoryCluster(id=new_id(), title_hint=f"Modi duplicate {idx}", eligible=True)
+        db.add(cl)
+        db.flush()
+        c = Card(
+            id=new_id(),
+            cluster_id=cl.id,
+            headline="Modi Welcomed by Canadian Ministers in Toronto",
+            summary="Official diplomatic welcome summary in Toronto.",
+            category="politics",
+            state="IN",
+            verified_status="published",
+            verification_type="official_source",
+            published_at=now,
+            created_by="live_pipeline",
+        )
+        db.add(c)
+        db.flush()
+        db.add(CardSource(id=new_id(), card_id=c.id, source_id=pib.id, name=pib.name, url=f"https://www.pib.gov.in/PressReleasePage.aspx?PRID=99{idx}", trust_tier="1"))
+    db.commit()
+
+    items = client.get("/feed", params={"limit": 10}).json()["items"]
+    matching = [it for it in items if "Modi Welcomed" in it["headline"]]
+    assert len(matching) == 1
+
+    dt_ist = parse_datetime("Fri, 11 Dec 2026 17:30:00 IST")
+    assert dt_ist is not None
+    assert dt_ist.hour == 12 and dt_ist.minute == 0
