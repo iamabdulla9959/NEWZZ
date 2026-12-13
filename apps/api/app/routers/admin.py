@@ -182,6 +182,11 @@ def approve(
     item.card.newzz_published_at = datetime.now(timezone.utc)
     # Preserve original source published_at date; do not overwrite with now()
     db.commit()
+    try:
+        from app.routers.feed import invalidate_feed_cache
+        invalidate_feed_cache()
+    except Exception:
+        pass
     return {"status": "published", "card_id": item.card_id}
 
 
@@ -211,3 +216,82 @@ def get_source_permissions(
 
     entries = list_source_permission_register()
     return {"total": len(entries), "entries": entries}
+
+
+def build_freshness_report(db: Session) -> dict:
+    """Compute measurable worker, source-cadence, category, and regional freshness telemetry."""
+    from datetime import timedelta
+    from app.models import WorkerRun
+    from app.routers.feed import get_feed_cache_version
+
+    now = datetime.now(timezone.utc)
+    stale_cutoff = now - timedelta(hours=72)
+
+    latest_run = db.query(WorkerRun).order_by(WorkerRun.timestamp.desc()).first()
+    worker_info = {
+        "last_run_timestamp": latest_run.timestamp.isoformat() if latest_run and latest_run.timestamp else None,
+        "articles_ingested": latest_run.articles_ingested if latest_run else 0,
+        "sources_polled": latest_run.sources_polled if latest_run else 0,
+        "errors": (latest_run.errors or []) if latest_run else [],
+    }
+
+    health_counts = {"healthy": 0, "degraded": 0, "temporarily_unavailable": 0, "unverified": 0, "disabled": 0}
+    for source, health in db.query(Source, SourceHealth).outerjoin(SourceHealth, Source.id == SourceHealth.source_id).all():
+        cls = health.classification if health else ("disabled" if not source.is_active else "unverified")
+        health_counts[cls] = health_counts.get(cls, 0) + 1
+
+    published_cards = db.query(Card).filter(Card.verified_status == "published").all()
+    categories: dict[str, dict] = {}
+    regions: dict[str, dict] = {}
+    total_stale = 0
+
+    for card in published_cards:
+        pub_at = card.published_at
+        if pub_at and pub_at.tzinfo is None:
+            pub_at = pub_at.replace(tzinfo=timezone.utc)
+        is_stale = bool(pub_at and pub_at < stale_cutoff)
+        if is_stale:
+            total_stale += 1
+
+        cat = (card.category or "general").strip().lower()
+        c_entry = categories.setdefault(cat, {"published_count": 0, "stale_count": 0, "latest_published_at": None})
+        c_entry["published_count"] += 1
+        if is_stale:
+            c_entry["stale_count"] += 1
+        if pub_at and (c_entry["latest_published_at"] is None or pub_at > c_entry["latest_published_at"]):
+            c_entry["latest_published_at"] = pub_at
+
+        reg = (card.state or "national").strip().lower()
+        r_entry = regions.setdefault(reg, {"published_count": 0, "latest_published_at": None})
+        r_entry["published_count"] += 1
+        if pub_at and (r_entry["latest_published_at"] is None or pub_at > r_entry["latest_published_at"]):
+            r_entry["latest_published_at"] = pub_at
+
+    for entry in categories.values():
+        if entry["latest_published_at"]:
+            entry["latest_published_at"] = entry["latest_published_at"].isoformat()
+    for entry in regions.values():
+        if entry["latest_published_at"]:
+            entry["latest_published_at"] = entry["latest_published_at"].isoformat()
+
+    pending_review = db.query(ReviewQueueItem).filter(ReviewQueueItem.status == "pending").count()
+
+    return {
+        "generated_at": now.isoformat(),
+        "feed_cache_version": get_feed_cache_version(),
+        "worker": worker_info,
+        "sources": health_counts,
+        "published_total": len(published_cards),
+        "stale_total": total_stale,
+        "pending_review_count": pending_review,
+        "categories": categories,
+        "regions": regions,
+    }
+
+
+@router.get("/freshness")
+def get_admin_freshness(
+    db: Session = Depends(get_db),
+    _: None = Depends(require_admin),
+) -> dict:
+    return build_freshness_report(db)

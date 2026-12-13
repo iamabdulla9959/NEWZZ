@@ -12,10 +12,10 @@
   <meta name="description" content="NEWZZ — Real News. Less Noise. Sixty words, one swipe, zero ads." />
   <title>NEWZZ — Real News. Less Noise.</title>
   <style>
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,800&family=Manrope:wght@500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Noto+Nastaliq+Urdu:wght@400;600;700&family=Noto+Sans+Bengali:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Noto+Sans+Gujarati:wght@400;500;600;700&family=Noto+Sans+Gurmukhi:wght@400;500;600;700&family=Noto+Sans+Kannada:wght@400;500;600;700&family=Noto+Sans+Malayalam:wght@400;500;600;700&family=Noto+Sans+Meetei+Mayek:wght@400;500;600;700&family=Noto+Sans+Ol+Chiki:wght@400;500;600;700&family=Noto+Sans+Oriya:wght@400;500;600;700&family=Noto+Sans+Tamil:wght@400;500;600;700&family=Noto+Sans+Telugu:wght@400;500;600;700&family=Noto+Sans:wght@400;500;600;700&display=swap');
 
 :root {
-  font-family: 'DM Sans', 'Manrope', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: 'Noto Sans', 'Noto Sans Telugu', 'Noto Sans Devanagari', 'Noto Sans Tamil', 'Noto Sans Kannada', 'Noto Sans Malayalam', 'Noto Sans Bengali', 'Noto Sans Gujarati', 'Noto Sans Gurmukhi', 'Noto Sans Oriya', 'Noto Nastaliq Urdu', 'Noto Sans Meetei Mayek', 'Noto Sans Ol Chiki', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   color: #FBFAF8;
   background: #0E1015;
   font-synthesis: none;
@@ -3066,35 +3066,30 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
       { key: regTab, label: trRegion(regTab) }
     ];
     const visible = currentNewsList();
-    return `<header class="home-topbar">
-      ${logo(true, state.theme === 'dark')}
-      <div class="header-actions">
-        ${btn('search', ico('search', 19), 'icon-btn', 'aria-label="Search news" title="Search"')}
-        <button class="icon-btn" data-go="saved" aria-label="Saved stories" title="Saved">${ico('bookmark', 19)}</button>
-        <button class="icon-btn" data-go="settings" aria-label="Filters & Preferences" title="Filters">${ico('prefs', 19)}</button>
-        <div class="more-menu-wrap">
-          <button class="icon-btn" data-action="toggle-more" aria-label="More options" title="More options">${ico('more', 19)}</button>
-          ${state.modal === 'more' ? `<div class="more-popover" data-stop>
-            <button data-action="refresh-feed">${ico('streak', 16)} Refresh feed</button>
-            <button data-action="toggle-theme">${ico(state.theme === 'dark' ? 'sun' : 'moon', 16)} ${state.theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</button>
-            <button data-action="reels">${ico('play', 16)} Quick Reels</button>
-            <button data-go="settings">${ico('settings', 16)} Language & Region</button>
-          </div>` : ''}
-        </div>
-      </div>
-    </header>
-    <div class="cat-bar-wrap">
-      <nav class="h-scroll-tabs" id="cat-scroll-bar">${filterButtons.map(t =>
-        `<button data-home-filter="${esc(t.key)}" class="${t.isAll ? 'cat-all-pill' : ''} ${state.homeFilter === t.key ? 'active' : ''}">${esc(t.label)}</button>`
-      ).join('')}</nav>
-      <button class="cat-scroll-cue" data-action="scroll-cats" aria-label="Scroll categories">${ico('chevron', 16)}</button>
-    </div>
-    <div class="home-content">
+    const activeFilterObj = filterButtons.find(t => t.key === state.homeFilter) || filterButtons[0];
+    return `<div class="home-content">
       <h1 class="sr-only">NEWZZ Editorial News Feed</h1>
+      <div style="display:flex;align-items:center;gap:8px;padding:10px 14px 4px;flex-wrap:wrap;">
+        <button class="pill" data-action="open-filters" style="display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:999px;border:1px solid var(--line);background:transparent;color:inherit;font-weight:600;font-size:13px;cursor:pointer;">${ico('prefs', 15)} ${esc(tr('filters') || 'Filters')}</button>
+        <span style="padding:6px 12px;border-radius:999px;background:var(--red-soft);color:var(--red);font-weight:600;font-size:12.5px;">${esc(activeFilterObj.label)}</span>
+        ${state.region && state.region !== 'All India (National)' ? `<span style="padding:6px 12px;border-radius:999px;border:1px solid var(--line);font-size:12.5px;">${esc(state.region)}</span>` : ''}
+        <button class="icon-btn" data-action="refresh-feed" aria-label="Refresh" style="margin-left:auto;">${ico('streak', 17)}</button>
+      </div>
+      ${state.modal === 'filters' ? `<div class="modal-backdrop" data-action="close-modal" style="position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:60;display:flex;align-items:flex-end;justify-content:center;">
+        <div data-stop style="width:100%;max-width:520px;background:var(--card, #fff);border-radius:18px 18px 0 0;padding:18px 16px 24px;max-height:70vh;overflow:auto;">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+            <b style="font-size:16px;">${esc(tr('chooseTopics') || 'Categories')}</b>
+            <button class="icon-btn" data-action="close-modal">${ico('close', 18)}</button>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            ${filterButtons.map(t => `<button data-home-filter="${esc(t.key)}" style="padding:8px 14px;border-radius:999px;border:1px solid ${state.homeFilter === t.key ? 'var(--red)' : 'var(--line)'};background:${state.homeFilter === t.key ? 'var(--red)' : 'transparent'};color:${state.homeFilter === t.key ? '#fff' : 'inherit'};font-weight:600;font-size:13px;cursor:pointer;">${esc(t.label)}</button>`).join('')}
+          </div>
+        </div>
+      </div>` : ''}
       ${feedTxBanner(visible)}
       ${visible.length
         ? `<div class="news-list">${visible.map((n, i) => newsCard(n, false, true, i + 1, visible.length)).join('')}</div>`
-        : `<div class="empty-state"><b>No stories found</b><small>${esc(tr('noRegionNews'))} Try selecting a different category or refreshing.</small></div>`}
+        : `<div class="empty-state"><b>${esc(tr('noResults') || 'No stories found')}</b><small>${esc(tr('noRegionNews'))} ${esc(tr('tryAnother') || '')}</small></div>`}
     </div>
     ${bottomNav()}`;
   };
@@ -3182,7 +3177,7 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
       <div class="key-details-grid">
         ${keyDetails.map(d => `<div class="kd-item">${ico(d.kind === 'date' ? 'clock' : d.kind === 'org' ? 'shield' : 'prefs', 16)}<div><small>${esc(d.label)}</small><span>${esc(d.value)}</span></div></div>`).join('')}
       </div>` : ''}
-      ${t.why ? `<div class="editorial-sec-head"><i></i><h2>${esc(tr('whyMatters'))}</h2></div>
+      ${t.why && !/^(corroborated across|published directly by)/i.test(t.why.trim()) ? `<div class="editorial-sec-head"><i></i><h2>${esc(tr('whyMatters'))}</h2></div>
       <div class="why-box">${esc(t.why)}</div>` : ''}
       <div class="detail-cta-stack">
         <button class="report-cta-btn" data-action="report">${ico('streak', 17)} Report Issue</button>
@@ -3459,7 +3454,6 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
       'topics-onboard': topicsOnboard,
       'intro-onboard': introOnboard,
       home: homeScreen,
-      reels: reelsScreen,
       article: articleScreen,
       sources: sourcesScreen,
       explore: exploreScreen,
@@ -3627,18 +3621,14 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
         if (state.screen === 'sources') go('article');
         else if (['settings', 'language-settings', 'interests', 'history', 'theme'].includes(state.screen)) {
           go(state.prevScreen === 'settings' && state.screen !== 'settings' ? 'settings' : 'profile');
-        } else if (state.screen === 'article' && state.prevScreen === 'reels') go('reels');
-        else go('home');
+        } else go('home');
       }
+      else if (a === 'open-filters') { state.modal = 'filters'; render(); }
+      else if (a === 'close-modal') { state.modal = ''; render(); }
       else if (a === 'toggle-more') { state.modal = state.modal === 'more' ? '' : 'more'; render(); }
       else if (a === 'refresh-feed') { state.modal = ''; hydrateLiveFeed(); toast('Refreshing feed...'); }
-      else if (a === 'scroll-cats') {
-        const bar = document.getElementById('cat-scroll-bar');
-        if (bar) bar.scrollBy({ left: 160, behavior: 'smooth' });
-      }
       else if (a === 'search') go('search');
       else if (a === 'notifications') go('notifications');
-      else if (a === 'reels') openReel(0);
       else if (a === 'open-sources') go('sources');
       else if (a === 'finish') { try { localStorage.setItem('newzz-started', 'yes'); } catch {} syncPreferencesToServer(); go('home'); if (state.language !== 'en') translateLoadedNews(state.language); }
       else if (a === 'toggle-original') {

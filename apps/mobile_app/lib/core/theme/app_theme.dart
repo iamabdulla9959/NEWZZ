@@ -43,6 +43,116 @@ class AppTheme {
     await prefs.setString('app_theme_mode', newMode == ThemeMode.dark ? 'dark' : 'light');
   }
 
+  static const List<String> indicFontFallbacks = [
+    'Noto Sans',
+    'Noto Sans Telugu',
+    'Noto Sans Devanagari',
+    'Noto Sans Tamil',
+    'Noto Sans Kannada',
+    'Noto Sans Malayalam',
+    'Noto Sans Bengali',
+    'Noto Sans Gujarati',
+    'Noto Sans Gurmukhi',
+    'Noto Sans Oriya',
+    'Noto Nastaliq Urdu',
+    'Noto Naskh Arabic',
+    'Noto Sans Meetei Mayek',
+    'Noto Sans Ol Chiki',
+    'sans-serif',
+  ];
+
+  static const TextTheme _lightTextTheme = TextTheme(
+    headlineSmall: TextStyle(
+      color: textPrimaryLight,
+      fontSize: 21,
+      fontWeight: FontWeight.w700,
+      letterSpacing: -0.25,
+      height: 1.28,
+      fontFamilyFallback: indicFontFallbacks,
+    ),
+    titleLarge: TextStyle(
+      color: textPrimaryLight,
+      fontSize: 19,
+      fontWeight: FontWeight.w600,
+      height: 1.32,
+      fontFamilyFallback: indicFontFallbacks,
+    ),
+    titleMedium: TextStyle(
+      color: textPrimaryLight,
+      fontSize: 17,
+      fontWeight: FontWeight.w600,
+      height: 1.32,
+      fontFamilyFallback: indicFontFallbacks,
+    ),
+    bodyLarge: TextStyle(
+      color: Color(0xFF1F2937),
+      fontSize: 15.5,
+      fontWeight: FontWeight.w400,
+      height: 1.52,
+      fontFamilyFallback: indicFontFallbacks,
+    ),
+    bodyMedium: TextStyle(
+      color: textSecondaryLight,
+      fontSize: 14.5,
+      fontWeight: FontWeight.w400,
+      height: 1.46,
+      fontFamilyFallback: indicFontFallbacks,
+    ),
+    bodySmall: TextStyle(
+      color: textMutedLight,
+      fontSize: 12.5,
+      fontWeight: FontWeight.w400,
+      height: 1.35,
+      fontFamilyFallback: indicFontFallbacks,
+    ),
+  );
+
+  static const TextTheme _darkTextTheme = TextTheme(
+    headlineSmall: TextStyle(
+      color: textPrimaryDark,
+      fontSize: 21,
+      fontWeight: FontWeight.w700,
+      letterSpacing: -0.25,
+      height: 1.28,
+      fontFamilyFallback: indicFontFallbacks,
+    ),
+    titleLarge: TextStyle(
+      color: textPrimaryDark,
+      fontSize: 19,
+      fontWeight: FontWeight.w600,
+      height: 1.32,
+      fontFamilyFallback: indicFontFallbacks,
+    ),
+    titleMedium: TextStyle(
+      color: textPrimaryDark,
+      fontSize: 17,
+      fontWeight: FontWeight.w600,
+      height: 1.32,
+      fontFamilyFallback: indicFontFallbacks,
+    ),
+    bodyLarge: TextStyle(
+      color: Color(0xFFE5E7EB),
+      fontSize: 15.5,
+      fontWeight: FontWeight.w400,
+      height: 1.52,
+      fontFamilyFallback: indicFontFallbacks,
+    ),
+    bodyMedium: TextStyle(
+      color: textSecondaryDark,
+      fontSize: 14.5,
+      fontWeight: FontWeight.w400,
+      height: 1.46,
+      fontFamilyFallback: indicFontFallbacks,
+    ),
+    bodySmall: TextStyle(
+      color: textMutedDark,
+      fontSize: 12.5,
+      fontWeight: FontWeight.w400,
+      height: 1.35,
+      fontFamilyFallback: indicFontFallbacks,
+    ),
+  );
+
   static ThemeData get lightTheme {
     return ThemeData(
       useMaterial3: true,
@@ -85,23 +195,7 @@ class AppTheme {
         color: Color(0xFFE5E7EB),
         thickness: 1,
       ),
-      textTheme: const TextTheme(
-        headlineSmall: TextStyle(
-          color: textPrimaryLight,
-          fontWeight: FontWeight.w800,
-          letterSpacing: -0.3,
-          height: 1.25,
-        ),
-        titleLarge: TextStyle(color: textPrimaryLight, fontWeight: FontWeight.w700),
-        titleMedium: TextStyle(
-          color: textPrimaryLight,
-          fontWeight: FontWeight.w700,
-          height: 1.3,
-        ),
-        bodyLarge: TextStyle(color: Color(0xFF1F2937), height: 1.55),
-        bodyMedium: TextStyle(color: textSecondaryLight, height: 1.48),
-        bodySmall: TextStyle(color: textMutedLight),
-      ),
+      textTheme: _lightTextTheme,
     );
   }
 
@@ -147,23 +241,7 @@ class AppTheme {
         color: Color(0xFF252833),
         thickness: 1,
       ),
-      textTheme: const TextTheme(
-        headlineSmall: TextStyle(
-          color: textPrimaryDark,
-          fontWeight: FontWeight.w800,
-          letterSpacing: -0.3,
-          height: 1.25,
-        ),
-        titleLarge: TextStyle(color: textPrimaryDark, fontWeight: FontWeight.w700),
-        titleMedium: TextStyle(
-          color: textPrimaryDark,
-          fontWeight: FontWeight.w700,
-          height: 1.3,
-        ),
-        bodyLarge: TextStyle(color: Color(0xFFE5E7EB), height: 1.55),
-        bodyMedium: TextStyle(color: textSecondaryDark, height: 1.48),
-        bodySmall: TextStyle(color: textMutedDark),
-      ),
+      textTheme: _darkTextTheme,
     );
   }
 }

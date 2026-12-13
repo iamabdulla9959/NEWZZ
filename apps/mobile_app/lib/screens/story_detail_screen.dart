@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../api/news_service.dart';
 import '../core/constants/supported_languages.dart';
+import '../core/l10n/app_strings.dart';
 import '../core/storage/bookmarks_store.dart';
 import '../core/utils/text_sanitizer.dart';
 import '../models/card.dart';
@@ -256,10 +257,15 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
         ),
       );
     }
+    const invalidLocations = {'in', 'india', 'unknown', 'none', 'null', 'na', 'n/a', 'unspecified'};
     final locationParts = [
-      if (card.district != null && card.district!.trim().isNotEmpty)
+      if (card.district != null &&
+          card.district!.trim().isNotEmpty &&
+          !invalidLocations.contains(card.district!.trim().toLowerCase()))
         card.district!.trim(),
-      if (card.state != null && card.state!.trim().isNotEmpty)
+      if (card.state != null &&
+          card.state!.trim().isNotEmpty &&
+          !invalidLocations.contains(card.state!.trim().toLowerCase()))
         card.state!.trim(),
     ];
     if (locationParts.isNotEmpty &&
@@ -286,7 +292,12 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     final rawSummary = card.effectiveSummary(forceOriginal: _showOriginal);
     final breakdown = TextSanitizer.parseEditorialSummary(headlineText, rawSummary);
     final keyDetails = _buildReliableKeyDetails(card, breakdown.keyDetails);
-    final whyText = card.effectiveWhy(forceOriginal: _showOriginal).trim();
+    final rawWhyText = card.effectiveWhy(forceOriginal: _showOriginal).trim();
+    final isMechanicalWhy = RegExp(
+      r'^(?:corroborated\s+across\s+\d+|supported\s+by\s+\d+|published\s+directly\s+by)',
+      caseSensitive: false,
+    ).hasMatch(rawWhyText);
+    final whyText = isMechanicalWhy ? '' : rawWhyText;
     final primaryUrl = _primarySourceUrl();
     final primarySourceName =
         card.sources.isNotEmpty ? card.sources.first.name : 'Attributed Publisher';
@@ -298,40 +309,42 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
         card.translationStatus == 'unavailable' && effectiveLangCode != 'en';
 
     return Scaffold(
-      appBar: AppBar(
-        title: Image.asset(
-          isDark ? 'assets/images/logo_dark.png' : 'assets/images/logo_light.png',
-          height: 24,
-          fit: BoxFit.contain,
-        ),
-        centerTitle: true,
-        actions: [
-          IconButton(
-            icon: Icon(_isBookmarked ? Icons.bookmark : Icons.bookmark_border),
-            tooltip: _isBookmarked ? 'Remove bookmark' : 'Bookmark story',
-            onPressed: _toggleBookmark,
-          ),
-          IconButton(
-            icon: const Icon(Icons.share_outlined),
-            tooltip: 'Share story',
-            onPressed: _shareStory,
-          ),
-        ],
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // B. Category + Date/Age row
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                CategoryPill(
-                  label: card.category,
-                  greenTint: card.category.toLowerCase() == 'national' ||
-                      card.category.toLowerCase() == 'india',
-                ),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.arrow_back),
+                    tooltip: AppStrings.tr('back', lang: _preferredLanguage),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    icon: Icon(_isBookmarked ? Icons.bookmark : Icons.bookmark_border),
+                    tooltip: AppStrings.tr('saved', lang: _preferredLanguage),
+                    onPressed: _toggleBookmark,
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.share_outlined),
+                    tooltip: AppStrings.tr('share', lang: _preferredLanguage),
+                    onPressed: _shareStory,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              // B. Category + Date/Age row
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  CategoryPill(
+                    label: AppStrings.categoryLabel(card.category, lang: _preferredLanguage),
+                    greenTint: card.category.toLowerCase() == 'national' ||
+                        card.category.toLowerCase() == 'india',
+                  ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -555,7 +568,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
 
             // H. Reporting + Primary Source CTA
             Tooltip(
-              message: 'Report Issue',
+              message: AppStrings.tr('report_issue', lang: _preferredLanguage),
               child: SizedBox(
                 width: double.infinity,
                 child: ConstrainedBox(
@@ -579,17 +592,17 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
                       ),
                     ),
                     onPressed: _showReportDialog,
-                    child: const Row(
+                    child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(Icons.flag_outlined, size: 18),
-                        SizedBox(width: 8),
+                        const Icon(Icons.flag_outlined, size: 18),
+                        const SizedBox(width: 8),
                         Flexible(
                           child: Text(
-                            'Report Issue',
+                            AppStrings.tr('report_issue', lang: _preferredLanguage),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontWeight: FontWeight.w700),
+                            style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
                         ),
                       ],
@@ -640,7 +653,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
             const SizedBox(height: 16),
 
             // I. Sources & Citations
-            _sectionHeading(context, 'Sources & Citations'),
+            _sectionHeading(context, AppStrings.tr('sources_citations', lang: _preferredLanguage)),
             const SizedBox(height: 12),
             if (card.sources.isEmpty)
               Text(
@@ -652,6 +665,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
           ],
         ),
       ),
+    ),
     );
   }
 

@@ -80,10 +80,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Open More options menu and tap Refresh feed
-    await tester.tap(find.byTooltip('More options'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Refresh feed'));
+    // Tap in-content Refresh button
+    await tester.tap(find.byIcon(Icons.refresh));
     await tester.pumpAndSettle();
 
     verify(mockDio.get('/feed', queryParameters: anyNamed('queryParameters'))).called(2);

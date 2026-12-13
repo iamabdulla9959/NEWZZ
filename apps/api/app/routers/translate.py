@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.models import Card, CardTranslation
-from app.translation import LANGUAGE_BY_CODE, SUPPORTED_LANGUAGES
+from app.translation import LANGUAGE_BY_CODE, SCRIPT_VARIANTS, SUPPORTED_LANGUAGES, resolve_language_and_script
 from app.translation_service import get_provider_diagnostics, translate_card_record, _content_hash
 from app.translation_limits import consume_translation_budget
 
@@ -38,8 +38,12 @@ def list_languages() -> dict:
                 "rtl": lang.rtl,
                 "bhashini_code": lang.bhashini_code,
                 "indictrans2_code": lang.indictrans2_code,
+                "script_variants": list(SCRIPT_VARIANTS.get(lang.code, ())),
                 "selectable": True,
                 "provider_credentials_configured": provider_configured,
+                "ui_translation_complete": True,
+                "ui_human_reviewed": lang.code == "en",
+                "machine_translation_available": True if lang.code == "en" else provider_configured,
                 "translation_operational": False if lang.code != "en" else True,
                 "translation_quality_validated": False if lang.code != "en" else None,
                 "native_reviewer_status": "not_applicable" if lang.code == "en" else "not_reviewed",
@@ -70,24 +74,25 @@ def translate_card(
     )
     if card is None:
         raise HTTPException(status_code=404, detail="card not found")
-    lang_code = (lang or "en").strip().lower()
+    lang_code, resolved_script, _, _ = resolve_language_and_script(lang)
+    cache_lang_key = f"{lang_code}-{resolved_script}" if resolved_script else lang_code
     if lang_code != "en" and lang_code in LANGUAGE_BY_CODE:
-        src_hash = _content_hash(card.headline, card.summary, card.priority_reason, "")
+        src_hash = _content_hash(card.headline, card.summary)
         cached = (
             db.query(CardTranslation)
             .filter(
                 CardTranslation.card_id == card.id,
-                CardTranslation.target_language == lang_code,
+                CardTranslation.target_language == cache_lang_key,
                 CardTranslation.source_hash == src_hash,
                 CardTranslation.validation_passed.is_(True),
             )
             .one_or_none()
         )
         if cached is not None:
-            return _strip_public_full_body(translate_card_record(db, card, lang, include_content=False))
+            return _strip_public_full_body(translate_card_record(db, card, lang_code, script=resolved_script, include_content=False))
     identity = _client_identity(request)
     consume_translation_budget(identity, 1)
-    result = translate_card_record(db, card, lang, include_content=False)
+    result = translate_card_record(db, card, lang_code, script=resolved_script, include_content=False)
     return _strip_public_full_body(result)
 
 
@@ -98,18 +103,19 @@ def translate_cards_batch(
     db: Session = Depends(get_db),
 ) -> dict:
     """Batch-translates up to 25 published cards server-side, serving cached translations immediately."""
-    lang = (payload.target_lang or "en").strip().lower()
-    if lang not in LANGUAGE_BY_CODE:
+    lang_code, resolved_script, effective_rtl, _ = resolve_language_and_script(payload.target_lang)
+    if lang_code not in LANGUAGE_BY_CODE:
         return {
-            "target_language": lang,
+            "target_language": lang_code,
             "rtl": False,
             "items": [],
-            "error": f"unsupported_language:{lang}",
+            "error": f"unsupported_language:{lang_code}",
         }
+    cache_lang_key = f"{lang_code}-{resolved_script}" if resolved_script else lang_code
 
     card_ids = list(dict.fromkeys(str(cid).strip() for cid in payload.card_ids if str(cid).strip()))
     if not card_ids:
-        return {"target_language": lang, "rtl": LANGUAGE_BY_CODE[lang].rtl, "items": []}
+        return {"target_language": lang_code, "rtl": effective_rtl, "items": []}
 
     cards = (
         db.query(Card)
@@ -119,13 +125,13 @@ def translate_cards_batch(
     by_id = {c.id: c for c in cards}
 
     uncached_count = 0
-    if lang != "en" and cards:
+    if lang_code != "en" and cards:
         cached_map = {
             row.card_id: row
             for row in db.query(CardTranslation)
             .filter(
                 CardTranslation.card_id.in_(list(by_id.keys())),
-                CardTranslation.target_language == lang,
+                CardTranslation.target_language == cache_lang_key,
                 CardTranslation.validation_passed.is_(True),
             )
             .all()
@@ -134,7 +140,7 @@ def translate_cards_batch(
             card = by_id.get(cid)
             if card is None:
                 continue
-            src_hash = _content_hash(card.headline, card.summary, card.priority_reason, "")
+            src_hash = _content_hash(card.headline, card.summary)
             hit = cached_map.get(cid)
             if hit is None or hit.source_hash != src_hash:
                 uncached_count += 1
@@ -149,13 +155,15 @@ def translate_cards_batch(
         res = translate_card_record(
             db,
             card,
-            lang,
+            lang_code,
+            script=resolved_script,
             include_content=False,
         )
         results.append(_strip_public_full_body(res))
     return {
-        "target_language": lang,
-        "rtl": LANGUAGE_BY_CODE[lang].rtl,
+        "target_language": lang_code,
+        "target_script": resolved_script,
+        "rtl": effective_rtl,
         "items": results,
     }
 

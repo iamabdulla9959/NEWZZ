@@ -17,6 +17,7 @@ class SourceRef:
     url: str = ""
     official_institution: bool = False
     permitted_for_corroboration: bool = True
+    byline: str = ""
 
 
 def _is_verified_official_institution(s: SourceRef) -> bool:
@@ -127,6 +128,32 @@ def extract_wire_attribution(text: str) -> str | None:
     return None
 
 
+_GENERIC_BYLINES = {
+    "staff", "desk", "news desk", "bureau", "correspondent", "editorial",
+    "web desk", "online desk", "pti", "ani", "ians", "reuters", "afp", "ap",
+}
+
+
+def _normalize_byline(byline: str) -> str:
+    cleaned = re.sub(r"^(by|author)\s*[:\-]?\s*", "", (byline or "").strip().lower())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if not cleaned or cleaned in _GENERIC_BYLINES:
+        return ""
+    return cleaned
+
+
+def _has_independent_reporting_evidence(s: SourceRef) -> bool:
+    text = (s.text or "").strip()
+    if len(text) < 250:
+        return False
+    lower = text.lower()
+    markers = (
+        "told ", "confirmed to ", "according to our", "our correspondent",
+        "in an interview", "documents reviewed by", "exclusively",
+    )
+    return any(m in lower for m in markers)
+
+
 def _is_independent(s1: SourceRef, s2: SourceRef) -> bool:
     pub1 = canonical_publisher_entity(s1.name, getattr(s1, "url", ""))
     pub2 = canonical_publisher_entity(s2.name, getattr(s2, "url", ""))
@@ -143,11 +170,21 @@ def _is_independent(s1: SourceRef, s2: SourceRef) -> bool:
     if s1.source_id and s2.source_id and s1.source_id == s2.source_id:
         return False
 
-    # 4. Same wire service attribution (e.g. both cite PTI or ANI or Reuters wire copy)
-    if s1.wire_attribution and s2.wire_attribution and s1.wire_attribution == s2.wire_attribution:
+    # 4. Shared non-generic author byline indicates syndicated or single-reporter dispatch
+    b1 = _normalize_byline(getattr(s1, "byline", ""))
+    b2 = _normalize_byline(getattr(s2, "byline", ""))
+    if b1 and b2 and b1 == b2:
         return False
 
-    # 5. High textual similarity (>= 70% cosine similarity indicates syndicated copy or press release reuse)
+    # 5. Same wire service attribution (e.g. both cite PTI/ANI/Reuters):
+    # Only allow independence if BOTH have distinct original reporting evidence and low text overlap (< 0.45).
+    if s1.wire_attribution and s2.wire_attribution and s1.wire_attribution == s2.wire_attribution:
+        from worker.cluster import cosine_sim
+        overlap = cosine_sim(s1.text, s2.text) if (s1.text and s2.text) else 1.0
+        if not (_has_independent_reporting_evidence(s1) and _has_independent_reporting_evidence(s2) and overlap < 0.45):
+            return False
+
+    # 6. High textual similarity (>= 70% cosine similarity indicates syndicated copy or press release reuse)
     if s1.text and s2.text:
         from worker.cluster import cosine_sim
         if cosine_sim(s1.text, s2.text) >= 0.70:

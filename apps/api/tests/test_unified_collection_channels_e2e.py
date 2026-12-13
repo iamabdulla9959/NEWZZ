@@ -203,13 +203,14 @@ def test_channel_a_rss_to_frontend_e2e(db: Session):
     assert card.published_at.replace(tzinfo=timezone.utc) == datetime(2026, 12, 7, 8, 15, tzinfo=timezone.utc)
 
     # Cached Hindi translation verification
+    from app.translation_service import _content_hash
     db.add(
         CardTranslation(
             id=new_id(),
             card_id=card.id,
             target_language="hi",
             provider="bhashini",
-            source_hash="hash-rss-1",
+            source_hash=_content_hash(card.headline, card.summary),
             translated_headline="इसरो ने श्रीहरिकोटा से तटीय उपग्रह लॉन्च किया",
             translated_summary="इसरो ने ओशनसैट-एक्स उपग्रह को कक्षा में स्थापित किया।",
             translated_why="तटीय निगरानी को मजबूती मिली।",

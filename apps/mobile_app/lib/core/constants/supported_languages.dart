@@ -1,8 +1,21 @@
+class ScriptVariant {
+  final String code;
+  final String label;
+  final bool rtl;
+
+  const ScriptVariant({
+    required this.code,
+    required this.label,
+    required this.rtl,
+  });
+}
+
 class LanguageOption {
   final String code;
   final String name;
   final String nativeName;
   final String script;
+  final String defaultScriptCode;
   final bool rtl;
 
   const LanguageOption({
@@ -10,6 +23,7 @@ class LanguageOption {
     required this.name,
     required this.nativeName,
     required this.script,
+    this.defaultScriptCode = '',
     required this.rtl,
   });
 
@@ -60,7 +74,45 @@ class SupportedLanguages {
     return byCode(code)?.code ?? 'en';
   }
 
-  static bool isRtl(String? code) {
-    return byCode(code)?.rtl ?? false;
+  static const Map<String, List<ScriptVariant>> scriptVariants = {
+    'ks': [
+      ScriptVariant(code: 'ks-Arab', label: 'Perso-Arabic (کٲشُر)', rtl: true),
+      ScriptVariant(code: 'ks-Deva', label: 'Devanagari (कॉशुर)', rtl: false),
+    ],
+    'sd': [
+      ScriptVariant(code: 'sd-Arab', label: 'Perso-Arabic (سنڌي)', rtl: true),
+      ScriptVariant(code: 'sd-Deva', label: 'Devanagari (सिन्धी)', rtl: false),
+    ],
+    'mni': [
+      ScriptVariant(code: 'mni-Mtei', label: 'Meetei Mayek (ꯃꯩꯇꯩꯂꯣꯟ)', rtl: false),
+      ScriptVariant(code: 'mni-Beng', label: 'Bengali Script (মৈতৈলোন্)', rtl: false),
+    ],
+    'sat': [
+      ScriptVariant(code: 'sat-Olck', label: 'Ol Chiki (ᱥᱟᱱᱛᱟᱲᱤ)', rtl: false),
+    ],
+  };
+
+  static String defaultScriptFor(String? code) {
+    final norm = normalize(code);
+    final variants = scriptVariants[norm];
+    if (variants != null && variants.isNotEmpty) {
+      return variants.first.code;
+    }
+    return '';
+  }
+
+  static bool isRtl(String? code, {String? script}) {
+    final norm = normalize(code);
+    if (script != null && script.isNotEmpty) {
+      final variants = scriptVariants[norm];
+      if (variants != null) {
+        for (final v in variants) {
+          if (v.code.toLowerCase() == script.trim().toLowerCase()) {
+            return v.rtl;
+          }
+        }
+      }
+    }
+    return byCode(norm)?.rtl ?? false;
   }
 }

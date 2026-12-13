@@ -70,7 +70,66 @@ def cosine_sim(a: str, b: str) -> float:
     return score
 
 
+_LOCATION_TOKENS = {
+    "delhi", "new delhi", "mumbai", "bengaluru", "bangalore", "chennai", "hyderabad",
+    "kolkata", "pune", "ahmedabad", "jaipur", "lucknow", "patna", "bhopal", "chandigarh",
+    "kochi", "thiruvananthapuram", "guwahati", "bhubaneswar", "srinagar", "jammu",
+    "telangana", "andhra pradesh", "tamil nadu", "karnataka", "kerala", "maharashtra",
+    "gujarat", "rajasthan", "uttar pradesh", "bihar", "west bengal", "odisha", "assam",
+    "punjab", "haryana", "madhya pradesh", "jharkhand", "chhattisgarh", "uttarakhand",
+    "himachal pradesh", "goa", "manipur", "tripura", "meghalaya", "nagaland", "mizoram",
+    "sikkim", "arunachal pradesh", "ladakh", "puducherry",
+}
+
+
+def extract_locations(text: str) -> set[str]:
+    lower = normalize(text)
+    found: set[str] = set()
+    for loc in _LOCATION_TOKENS:
+        if re.search(rf"\b{re.escape(loc)}\b", lower):
+            found.add("bengaluru" if loc == "bangalore" else ("delhi" if loc == "new delhi" else loc))
+    return found
+
+
+def has_conflicting_locations(text_a: str, text_b: str) -> bool:
+    """Block merging when both stories explicitly anchor to disjoint locations."""
+    locs_a = extract_locations(text_a)
+    locs_b = extract_locations(text_b)
+    return bool(locs_a and locs_b and locs_a.isdisjoint(locs_b))
+
+
+def extract_numeric_facts(text: str) -> dict[str, list[float]]:
+    """Extract casualty and financial figures for conflict/update analysis (not merge blocking)."""
+    facts: dict[str, list[float]] = {}
+    lower = (text or "").lower()
+    patterns = {
+        "casualties": r"\b(\d+(?:\.\d+)?)\s+(?:injured|killed|dead|deaths|wounded|hospitalised|hospitalized)\b",
+        "financial_crore": r"\b(?:rs\.?|inr|₹)?\s*(\d+(?:\.\d+)?)\s*(?:crore|cr|lakh|billion|million)\b",
+        "percentage": r"\b(\d+(?:\.\d+)?)\s*%",
+    }
+    for key, pat in patterns.items():
+        vals = [float(m.group(1)) for m in re.finditer(pat, lower)]
+        if vals:
+            facts[key] = vals
+    return facts
+
+
+def detect_cluster_numeric_conflict(text_a: str, text_b: str) -> list[str]:
+    """Identify evolving or conflicting numbers across articles of the same event."""
+    fa = extract_numeric_facts(text_a)
+    fb = extract_numeric_facts(text_b)
+    notes: list[str] = []
+    for key in set(fa) & set(fb):
+        va = fa[key]
+        vb = fb[key]
+        if set(va) != set(vb):
+            notes.append(f"Updated or differing {key} figures ({va[0]:g} vs {vb[0]:g})")
+    return notes
+
+
 def same_event(a: str, b: str, threshold: float = DEFAULT_THRESHOLD) -> bool:
+    if has_conflicting_locations(a, b):
+        return False
     return cosine_sim(a, b) >= threshold
 
 
@@ -226,7 +285,23 @@ def cluster_article(
                 )
             continue
 
-        # Passed pre-filter: run vector similarity comparison
+        # Passed pre-filter: block merge if explicit locations are disjoint
+        article_full = f"{article.title}\n{article.raw_text}"
+        candidate_full = f"{candidate.title}\n{candidate.raw_text}"
+        if has_conflicting_locations(article_full, candidate_full):
+            if log_filtered:
+                db.add(
+                    FilteredOutAudit(
+                        id=new_id(),
+                        candidate_article_id=article.id,
+                        comparison_article_id=candidate.id,
+                        shared_keywords_count=shared_keywords,
+                        reason="conflicting_location",
+                    )
+                )
+            continue
+
+        # Passed location check: run vector similarity comparison
         vector_evaluated_count += 1
         is_sim, _ = compute_vector_similarity(db, article, candidate, threshold=threshold)
         if is_sim:

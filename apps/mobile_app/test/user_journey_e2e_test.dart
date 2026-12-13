@@ -26,6 +26,7 @@ class TestNewsService extends NewsService {
     String? state,
     String? deviceId,
     String? lang,
+    String? script,
     String? q,
     int offset = 0,
     int limit = 20,
@@ -126,19 +127,22 @@ void main() {
       // Default should be Light mode (White background, black text)
       expect(appThemeNotifier.value, equals(ThemeMode.light));
 
-      // Tap More options menu -> Switch to Dark Mode
-      await tester.tap(find.byTooltip('More options'));
+      // Open Settings (PreferencesScreen) via bottom navigation and toggle Dark/Light mode
+      await tester.tap(find.text('Settings'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Switch to Dark Mode'));
+      await tester.scrollUntilVisible(
+        find.text('Dark'),
+        150.0,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Dark'));
       await tester.pumpAndSettle();
 
       // Mode switched to Dark
       expect(appThemeNotifier.value, equals(ThemeMode.dark));
 
-      // Tap More options menu -> Switch to Light Mode
-      await tester.tap(find.byTooltip('More options'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Switch to Light Mode'));
+      // Switch back to Light Mode
+      await tester.tap(find.text('Light'));
       await tester.pumpAndSettle();
 
       expect(appThemeNotifier.value, equals(ThemeMode.light));
@@ -228,15 +232,15 @@ void main() {
 
       // Scroll down to see full preferences
       await tester.scrollUntilVisible(
-        find.text('Replay Welcome & Onboarding Tour'),
+        find.text('NEWZZ · About & Privacy'),
         150.0,
-        scrollable: find.byType(Scrollable),
+        scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
 
-      // Verify Appearance & Theme and Tour button are present
+      // Verify Appearance & Theme and About button are present
       expect(find.text('Appearance & Theme'), findsOneWidget);
-      expect(find.text('Replay Welcome & Onboarding Tour'), findsOneWidget);
+      expect(find.text('NEWZZ · About & Privacy'), findsOneWidget);
     });
   });
 }

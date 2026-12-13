@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../api/news_service.dart';
 import '../core/constants/supported_languages.dart';
+import '../core/l10n/locale_controller.dart';
 import 'news_feed_screen.dart';
 
 class LandingOnboardingScreen extends StatefulWidget {
@@ -81,7 +82,7 @@ class _LandingOnboardingScreenState extends State<LandingOnboardingScreen> {
   Future<void> _completeOnboarding() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('has_completed_onboarding', true);
-    await prefs.setString('preferred_language', _selectedLanguage);
+    await LocaleController.setLanguage(_selectedLanguage);
     await prefs.setStringList('selected_categories', _selectedTopics.toList());
 
     if (_selectedState != null && _selectedState != 'All India (National)') {

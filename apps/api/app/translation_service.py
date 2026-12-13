@@ -232,6 +232,7 @@ class LLMBackendTranslator:
         self,
         fields: dict[str, str],
         target_lang: str,
+        target_script: str | None = None,
     ) -> tuple[dict[str, str], str]:
         spec = LANGUAGE_BY_CODE[target_lang]
         clients = self._build_clients(target_lang)
@@ -239,11 +240,16 @@ class LLMBackendTranslator:
             raise RuntimeError("No server-side translation provider configured")
 
         non_empty = {k: v for k, v in fields.items() if v and v.strip()}
-        script_hint = (
-            "Ol Chiki (ᱥᱟᱱᱛᱟᱲᱤ, Unicode U+1C50..U+1C7F)" if target_lang == "sat"
-            else "Meetei Mayek or Bengali" if target_lang == "mni"
-            else spec.script
-        )
+        if target_script:
+            from app.translation import SCRIPT_VARIANTS
+            matched_v = next((v for v in SCRIPT_VARIANTS.get(target_lang, ()) if v["script_code"].lower() == target_script.lower()), None)
+            script_hint = f"{matched_v['name']} ({target_script})" if matched_v else target_script
+        else:
+            script_hint = (
+                "Ol Chiki (ᱥᱟᱱᱛᱟᱲᱤ, Unicode U+1C50..U+1C7F)" if target_lang == "sat"
+                else "Meetei Mayek or Bengali" if target_lang == "mni"
+                else spec.script
+            )
         system_prompt = (
             f"You are a factual news translator for NEWZZ. Translate ONLY the JSON string values "
             f"from English into {spec.name} ({spec.native}) using {script_hint} script.\n"
@@ -253,7 +259,7 @@ class LLMBackendTranslator:
             f"3. Preserve negation polarity (never drop 'not', 'no', 'never', 'denied', 'without').\n"
             f"4. Preserve quotation marks and quoted meanings accurately.\n"
             f"5. Keep uppercase institutional acronyms (e.g., RBI, ISRO, BCCI, UN, GDP) exact.\n"
-            f"6. Write natural, grammatical {spec.name} in {script_hint} script — never substitute Hindi or another language.\n"
+            f"6. Write natural, simple, everyday grammatical {spec.name} in {script_hint} script — never substitute Hindi or another language.\n"
             f"7. Output ONLY a valid JSON object with the exact same keys as the input JSON, no markdown or commentary."
         )
         user_prompt = json.dumps(non_empty, ensure_ascii=False)
@@ -320,6 +326,7 @@ def _validate_translated_bundle(
     original_fields: dict[str, str],
     translated_fields: dict[str, str],
     target_lang: str,
+    target_script: str | None = None,
 ) -> tuple[bool, list[str]]:
     all_reasons: list[str] = []
     for key, orig_val in original_fields.items():
@@ -331,6 +338,16 @@ def _validate_translated_bundle(
             trans_val,
             target_lang=target_lang,
         )
+        if ok and target_script:
+            from app.translation import SCRIPT_VARIANTS
+            variants = SCRIPT_VARIANTS.get(target_lang, ())
+            matched_v = next((v for v in variants if v["script_code"].lower() == target_script.lower()), None)
+            if matched_v:
+                letters = [ch for ch in trans_val if ch.isalpha()]
+                v_chars = sum(1 for ch in letters if any(lo <= ord(ch) <= hi for lo, hi in matched_v["unicode_ranges"]))
+                if letters and v_chars == 0:
+                    ok = False
+                    reasons = [f"wrong_script_variant:{target_lang}-{target_script}"]
         if not ok:
             for r in reasons:
                 all_reasons.append(f"{key}:{r}")
@@ -342,12 +359,16 @@ def translate_card_record(
     card: Card,
     target_lang: str,
     *,
+    script: str | None = None,
     include_content: bool = True,
     translator: LLMBackendTranslator | None = None,
     bhashini: BhashiniTranslationClient | None = None,
 ) -> dict[str, Any]:
     """Translates a Card's headline, summary, why, and accessible content with DB caching & fail-closed validation."""
-    lang_code = (target_lang or "en").strip().lower()
+    from app.translation import resolve_language_and_script
+
+    lang_code, resolved_script, effective_rtl, _ = resolve_language_and_script(target_lang, script)
+    cache_lang_key = f"{lang_code}-{resolved_script}" if resolved_script else lang_code
     spec = LANGUAGE_BY_CODE.get(lang_code)
     orig_headline = card.headline or ""
     orig_summary = card.summary or ""
@@ -398,17 +419,13 @@ def translate_card_record(
             "translated_content": orig_content or None,
         }
 
-    # Check source-permission register: block translation if any source requires verbatim RSS or disallows translate
-    from worker.source_permissions import get_source_permission, is_action_permitted, should_enforce_verbatim
+    # Respect explicit publisher translation restrictions (e.g., TechCrunch) while allowing
+    # headline+summary translation for permitted official and corroborated newsroom cards.
+    from worker.source_permissions import is_action_permitted
 
     card_sources = list(getattr(card, "sources", None) or [])
     for csrc in card_sources:
-        perm = get_source_permission(
-            source_id=getattr(csrc, "source_id", None),
-            source_name=getattr(csrc, "name", None),
-            url=getattr(csrc, "url", None),
-        )
-        if should_enforce_verbatim(perm) or not is_action_permitted(
+        if not is_action_permitted(
             "translate",
             source_id=getattr(csrc, "source_id", None),
             source_name=getattr(csrc, "name", None),
@@ -417,8 +434,9 @@ def translate_card_record(
             return {
                 "card_id": card.id,
                 "target_language": lang_code,
+                "target_script": resolved_script or spec.script,
                 "language_name": spec.name,
-                "rtl": spec.rtl,
+                "rtl": effective_rtl,
                 "status": "unavailable",
                 "translation_available": False,
                 "fallback_to_original": True,
@@ -435,18 +453,19 @@ def translate_card_record(
                 "translated_content": None,
             }
 
-    src_hash = _content_hash(orig_headline, orig_summary, orig_why, orig_content)
+    src_hash = _content_hash(orig_headline, orig_summary)
     cached_row = (
         db.query(CardTranslation)
-        .filter(CardTranslation.card_id == card.id, CardTranslation.target_language == lang_code)
+        .filter(CardTranslation.card_id == card.id, CardTranslation.target_language == cache_lang_key)
         .one_or_none()
     )
     if cached_row is not None and cached_row.source_hash == src_hash and cached_row.validation_passed:
         return {
             "card_id": card.id,
             "target_language": lang_code,
+            "target_script": resolved_script or spec.script,
             "language_name": spec.name,
-            "rtl": spec.rtl,
+            "rtl": effective_rtl,
             "status": "translated",
             "translation_available": True,
             "fallback_to_original": False,
@@ -491,7 +510,14 @@ def translate_card_record(
 
     if not translated_fields:
         try:
-            translated_fields, used_provider = llm_translator.translate_fields(fields_to_translate, lang_code)
+            try:
+                translated_fields, used_provider = llm_translator.translate_fields(
+                    fields_to_translate, lang_code, target_script=resolved_script
+                )
+            except TypeError:
+                translated_fields, used_provider = llm_translator.translate_fields(
+                    fields_to_translate, lang_code
+                )
         except Exception as exc:
             provider_error = str(exc)
 
@@ -534,7 +560,7 @@ def translate_card_record(
     # don't needlessly discard a verified headline+summary, OR reject corrupted content.
     core_orig = {k: v for k, v in fields_to_translate.items() if k in ("headline", "summary", "why")}
     core_trans = {k: translated_fields.get(k, "") for k in core_orig}
-    core_ok, core_reasons = _validate_translated_bundle(core_orig, core_trans, lang_code)
+    core_ok, core_reasons = _validate_translated_bundle(core_orig, core_trans, lang_code, target_script=resolved_script)
 
     content_ok = True
     content_reasons: list[str] = []
@@ -543,13 +569,14 @@ def translate_card_record(
             {"content": fields_to_translate["content"]},
             {"content": translated_fields.get("content", "")},
             lang_code,
+            target_script=resolved_script,
         )
 
     if not core_ok:
         _upsert_translation_cache(
             db,
             card_id=card.id,
-            target_lang=lang_code,
+            target_lang=cache_lang_key,
             provider=used_provider,
             source_hash=src_hash,
             translated_fields={},
@@ -561,8 +588,9 @@ def translate_card_record(
         return {
             "card_id": card.id,
             "target_language": lang_code,
+            "target_script": resolved_script or spec.script,
             "language_name": spec.name,
-            "rtl": spec.rtl,
+            "rtl": effective_rtl,
             "status": "unavailable",
             "translation_available": False,
             "fallback_to_original": True,
@@ -584,7 +612,7 @@ def translate_card_record(
     _upsert_translation_cache(
         db,
         card_id=card.id,
-        target_lang=lang_code,
+        target_lang=cache_lang_key,
         provider=used_provider,
         source_hash=src_hash,
         translated_fields={**core_trans, "content": safe_content},
@@ -596,8 +624,9 @@ def translate_card_record(
     return {
         "card_id": card.id,
         "target_language": lang_code,
+        "target_script": resolved_script or spec.script,
         "language_name": spec.name,
-        "rtl": spec.rtl,
+        "rtl": effective_rtl,
         "status": "translated",
         "translation_available": True,
         "fallback_to_original": False,

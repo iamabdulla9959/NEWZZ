@@ -340,6 +340,13 @@ def health_ingestion() -> dict:
         db.close()
 
 
+@app.get("/health/coverage")
+def health_coverage(db: Session = Depends(get_db)) -> dict:
+    """Public category, regional, and source freshness coverage telemetry."""
+    from app.routers.admin import build_freshness_report
+    return build_freshness_report(db)
+
+
 _static_dir = Path(__file__).resolve().parent / "static"
 if _static_dir.exists():
     app.mount("/", StaticFiles(directory=str(_static_dir), html=True), name="static")

@@ -30,6 +30,7 @@ class _CompliantFakeNewsService extends NewsService {
     String? state,
     String? deviceId,
     String? lang,
+    String? script,
     String? q,
     int offset = 0,
     int limit = 20,
@@ -74,6 +75,7 @@ class _CompliantFakeNewsService extends NewsService {
   Future<List<Map<String, dynamic>>> translateBatch(
     List<String> cardIds, {
     required String targetLang,
+    String? targetScript,
     bool includeContent = false,
   }) async {
     return cardIds
@@ -206,7 +208,7 @@ void main() {
     expect(find.text('on Unsplash'), findsOneWidget);
     expect(find.textContaining('Translation unavailable'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Bookmark story'));
+    await tester.tap(find.byTooltip('Saved'));
     await tester.pumpAndSettle();
     expect(await BookmarksStore.isBookmarked('official-card-1'), isTrue);
 
@@ -226,8 +228,8 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: PreferencesScreen(newsService: svc)));
     await tester.pumpAndSettle();
 
-    expect(find.text('Reading Language'), findsOneWidget);
-    final legalBtn = find.text('About, Privacy Policy & Contact');
+    expect(find.text('Reading Language'), findsWidgets);
+    final legalBtn = find.text('NEWZZ · About & Privacy');
     await tester.scrollUntilVisible(legalBtn, 250.0, scrollable: find.byType(Scrollable).first);
     await tester.tap(legalBtn);
     await tester.pumpAndSettle();
@@ -301,9 +303,10 @@ void main() {
 
     await tester.pumpWidget(MaterialApp(home: NewsFeedScreen(newsService: svc)));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Search news'), findsOneWidget);
-    expect(find.byTooltip('Bookmarks'), findsOneWidget);
-    expect(find.byTooltip('Filters & Preferences'), findsOneWidget);
+    expect(find.text('Search'), findsOneWidget);
+    expect(find.text('Saved'), findsOneWidget);
+    expect(find.text('Filters'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
   });
 
   test('TextSanitizer.parseEditorialSummary extracts natural prose and key details without Q&A prefixes', () {

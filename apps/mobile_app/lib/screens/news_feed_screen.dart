@@ -3,8 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../api/news_service.dart';
 import '../core/constants/supported_languages.dart';
+import '../core/l10n/app_strings.dart';
+import '../core/l10n/locale_controller.dart';
 import '../core/storage/bookmarks_store.dart';
-import '../core/theme/app_theme.dart';
 import '../models/card.dart';
 import '../widgets/editorial_components.dart';
 import '../widgets/news_card.dart';
@@ -22,8 +23,6 @@ class NewsFeedScreen extends StatefulWidget {
 class _NewsFeedScreenState extends State<NewsFeedScreen> {
   late final NewsService _newsService = widget.newsService ?? NewsService();
   final ScrollController _scrollController = ScrollController();
-  final ScrollController _categoryScrollController = ScrollController();
-  late final PageController _pageController = PageController();
   final TextEditingController _searchController = TextEditingController();
 
   List<CardOut> _stories = [];
@@ -43,7 +42,6 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> {
   String _searchQuery = '';
   bool _showOriginal = false;
   Set<String> _bookmarkedIds = {};
-  bool _isReelsMode = false;
   Timer? _autoRefreshTimer;
 
   // 0 = Home, 1 = Saved, 2 = Search
@@ -67,6 +65,7 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> {
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
+    appLocaleNotifier.addListener(_onLocaleChanged);
     _autoRefreshTimer = Timer.periodic(const Duration(minutes: 13), (_) {
       if (mounted && !_isLoading && !_isFetchingMore) {
         _fetchFeed(refresh: true);
@@ -75,12 +74,25 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> {
     _initApp();
   }
 
+  void _onLocaleChanged() {
+    if (!mounted) return;
+    final nextLang = appLocaleNotifier.value.languageCode;
+    if (nextLang != _selectedLanguage) {
+      setState(() {
+        _selectedLanguage = nextLang;
+        _showOriginal = false;
+      });
+      _fetchFeed(refresh: true);
+    } else {
+      setState(() {});
+    }
+  }
+
   @override
   void dispose() {
+    appLocaleNotifier.removeListener(_onLocaleChanged);
     _autoRefreshTimer?.cancel();
     _scrollController.dispose();
-    _categoryScrollController.dispose();
-    _pageController.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -256,24 +268,6 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> {
     }
   }
 
-  Future<void> _translateSingleCardIfNeeded(CardOut card) async {
-    final targetLang = _selectedLanguage;
-    if (targetLang == 'en') return;
-    if (card.hasTranslation && card.translationLanguage == targetLang) return;
-    try {
-      final payload =
-          await _newsService.translateCard(card.id, targetLang: targetLang);
-      if (!mounted || _selectedLanguage != targetLang) return;
-      setState(() {
-        _stories = _stories
-            .map((c) => c.id == card.id ? c.applyTranslationPayload(payload) : c)
-            .toList();
-      });
-    } catch (_) {
-      // Fail closed cleanly.
-    }
-  }
-
   Future<void> _openPreferences() async {
     final result = await Navigator.push(
       context,
@@ -310,9 +304,6 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> {
       _selectedTabIndex = index;
       _navIndex = 0;
     });
-    if (_pageController.hasClients) {
-      _pageController.jumpToPage(0);
-    }
     _fetchFeed(refresh: true);
   }
 
@@ -320,153 +311,12 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final lang = _selectedLanguage;
 
     return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 16,
-        title: Semantics(
-          label: 'NEWZZ',
-          child: Image.asset(
-            isDark
-                ? 'assets/images/logo_dark.png'
-                : 'assets/images/logo_light.png',
-            height: 26,
-            fit: BoxFit.contain,
-          ),
-        ),
-        centerTitle: false,
-        bottom: PreferredSize(
-          preferredSize: Size.fromHeight(_navIndex == 0 ? 50 : 1),
-          child: Column(
-            children: [
-              if (_navIndex == 0) _buildCategoryBar(theme, isDark),
-              Divider(height: 1, color: theme.dividerColor),
-            ],
-          ),
-        ),
-        actions: [
-          IconButton(
-            icon: Icon(_navIndex == 2 ? Icons.close : Icons.search),
-            tooltip: 'Search news',
-            onPressed: () {
-              setState(() {
-                if (_navIndex == 2) {
-                  _navIndex = 0;
-                  if (_searchQuery.isNotEmpty) {
-                    _searchQuery = '';
-                    _searchController.clear();
-                    _fetchFeed(refresh: true);
-                  }
-                } else {
-                  _navIndex = 2;
-                }
-              });
-            },
-          ),
-          IconButton(
-            icon: Icon(
-              _navIndex == 1 ? Icons.bookmark : Icons.bookmark_border,
-            ),
-            tooltip: 'Bookmarks',
-            onPressed: () {
-              _refreshBookmarks();
-              setState(() => _navIndex = _navIndex == 1 ? 0 : 1);
-            },
-          ),
-          IconButton(
-            icon: const Icon(Icons.tune),
-            tooltip: 'Filters & Preferences',
-            onPressed: _openPreferences,
-          ),
-          PopupMenuButton<String>(
-            tooltip: 'More options',
-            icon: const Icon(Icons.more_vert),
-            onSelected: (value) {
-              if (value == 'refresh') {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Refreshing published feed...'),
-                    duration: Duration(milliseconds: 1400),
-                    behavior: SnackBarBehavior.floating,
-                  ),
-                );
-                _fetchFeed(refresh: true);
-              } else if (value == 'theme') {
-                AppTheme.toggleTheme();
-              } else if (value == 'mode') {
-                setState(() => _isReelsMode = !_isReelsMode);
-              } else if (value == 'settings') {
-                _openPreferences();
-              }
-            },
-            itemBuilder: (ctx) => [
-              const PopupMenuItem(
-                value: 'refresh',
-                child: Row(
-                  children: [
-                    Icon(Icons.refresh, size: 19),
-                    SizedBox(width: 10),
-                    Expanded(child: Text('Refresh feed', softWrap: true)),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'theme',
-                child: Row(
-                  children: [
-                    Icon(
-                      isDark
-                          ? Icons.light_mode_outlined
-                          : Icons.dark_mode_outlined,
-                      size: 19,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
-                        softWrap: true,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'mode',
-                child: Row(
-                  children: [
-                    Icon(
-                      _isReelsMode ? Icons.view_agenda_outlined : Icons.bolt,
-                      size: 19,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        _isReelsMode
-                            ? 'Editorial Cards View'
-                            : 'Quick Reels View',
-                        softWrap: true,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'settings',
-                child: Row(
-                  children: [
-                    Icon(Icons.settings_outlined, size: 19),
-                    SizedBox(width: 10),
-                    Expanded(
-                      child: Text('Language & Region Settings', softWrap: true),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ],
+      body: SafeArea(
+        child: _buildMainView(theme, isDark),
       ),
-      body: _buildMainView(theme, isDark),
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _navIndex,
         type: BottomNavigationBarType.fixed,
@@ -487,112 +337,123 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> {
           }
           setState(() => _navIndex = idx);
         },
-        items: const [
+        items: [
           BottomNavigationBarItem(
-            icon: Icon(Icons.home_outlined),
-            activeIcon: Icon(Icons.home),
-            label: 'Home',
+            icon: const Icon(Icons.home_outlined),
+            activeIcon: const Icon(Icons.home),
+            label: AppStrings.tr('home', lang: lang),
           ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.bookmark_border),
-            activeIcon: Icon(Icons.bookmark),
-            label: 'Saved',
+            icon: const Icon(Icons.bookmark_border),
+            activeIcon: const Icon(Icons.bookmark),
+            label: AppStrings.tr('saved', lang: lang),
           ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.search),
-            activeIcon: Icon(Icons.search),
-            label: 'Search',
+            icon: const Icon(Icons.search),
+            activeIcon: const Icon(Icons.search),
+            label: AppStrings.tr('search', lang: lang),
           ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.settings_outlined),
-            activeIcon: Icon(Icons.settings),
-            label: 'Settings',
+            icon: const Icon(Icons.settings_outlined),
+            activeIcon: const Icon(Icons.settings),
+            label: AppStrings.tr('settings', lang: lang),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildCategoryBar(ThemeData theme, bool isDark) {
-    return SizedBox(
-      height: 49,
+  Widget _buildInContentFilterBar(ThemeData theme, bool isDark) {
+    final lang = _selectedLanguage;
+    final activeCategory = _tabs[_selectedTabIndex];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
       child: Row(
         children: [
-          Expanded(
-            child: ListView.separated(
-              controller: _categoryScrollController,
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-              itemCount: _tabs.length,
-              separatorBuilder: (context, index) => const SizedBox(width: 8),
-              itemBuilder: (context, index) {
-                final label = _tabs[index];
-                final isSelected = _selectedTabIndex == index;
-                return InkWell(
-                  onTap: () => _selectCategory(index),
-                  borderRadius: BorderRadius.circular(999),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 160),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 6,
-                    ),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? theme.colorScheme.primary
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: isSelected
-                            ? theme.colorScheme.primary
-                            : Colors.transparent,
-                      ),
-                    ),
-                    child: Text(
-                      label,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight:
-                            isSelected ? FontWeight.w700 : FontWeight.w600,
-                        color: isSelected
-                            ? Colors.white
-                            : (isDark
-                                ? const Color(0xFFD1D5DB)
-                                : const Color(0xFF4B5563)),
-                      ),
-                    ),
-                  ),
-                );
-              },
+          OutlinedButton.icon(
+            onPressed: _openFilterSheet,
+            icon: const Icon(Icons.tune, size: 17),
+            label: Text(AppStrings.tr('filters', lang: lang)),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
             ),
           ),
-          InkWell(
-            onTap: () {
-              if (_categoryScrollController.hasClients) {
-                final next = (_categoryScrollController.offset + 140).clamp(
-                  0.0,
-                  _categoryScrollController.position.maxScrollExtent,
-                );
-                _categoryScrollController.animateTo(
-                  next,
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOut,
-                );
-              }
-            },
-            child: Padding(
-              padding: const EdgeInsets.only(right: 8, left: 2),
-              child: Icon(
-                Icons.chevron_right,
-                size: 20,
-                color:
-                    isDark ? const Color(0xFF9CA3AF) : const Color(0xFF4B5563),
+          const SizedBox(width: 8),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  Chip(
+                    label: Text(
+                      AppStrings.categoryLabel(activeCategory, lang: lang),
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                    backgroundColor: theme.colorScheme.primary.withValues(alpha: 0.12),
+                    side: BorderSide(color: theme.colorScheme.primary.withValues(alpha: 0.3)),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  if (_selectedState != null && _selectedState!.trim().isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    Chip(
+                      label: Text(_selectedState!, style: const TextStyle(fontSize: 12.5)),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ],
+                ],
               ),
             ),
           ),
+          IconButton(
+            icon: const Icon(Icons.refresh, size: 20),
+            tooltip: AppStrings.tr('refresh', lang: lang),
+            onPressed: () => _fetchFeed(refresh: true),
+          ),
         ],
       ),
+    );
+  }
+
+  void _openFilterSheet() {
+    final lang = _selectedLanguage;
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  AppStrings.tr('all_categories', lang: lang),
+                  style: Theme.of(ctx).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: List.generate(_tabs.length, (index) {
+                    final cat = _tabs[index];
+                    final selected = _selectedTabIndex == index;
+                    return ChoiceChip(
+                      label: Text(AppStrings.categoryLabel(cat, lang: lang)),
+                      selected: selected,
+                      onSelected: (_) {
+                        Navigator.pop(ctx);
+                        _selectCategory(index);
+                      },
+                    );
+                  }),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -706,7 +567,7 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> {
             controller: _searchController,
             autofocus: false,
             decoration: InputDecoration(
-              hintText: 'Search verified headlines, sources, or topics...',
+              hintText: AppStrings.tr('search_hint', lang: _selectedLanguage),
               prefixIcon: const Icon(Icons.search),
               suffixIcon: IconButton(
                 icon: const Icon(Icons.clear),
@@ -773,11 +634,13 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> {
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           children: [
-            const SizedBox(height: 100),
+            if (_navIndex == 0)
+              _buildInContentFilterBar(theme, theme.brightness == Brightness.dark),
+            const SizedBox(height: 80),
             const Icon(Icons.inbox_outlined, size: 56, color: Colors.grey),
             const SizedBox(height: 16),
             Text(
-              'No stories found',
+              AppStrings.tr('no_stories', lang: _selectedLanguage),
               textAlign: TextAlign.center,
               style: theme.textTheme.titleLarge,
             ),
@@ -785,7 +648,7 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 32),
               child: Text(
-                'Try selecting a different category, clearing state filters, or refreshing.',
+                AppStrings.tr('try_different', lang: _selectedLanguage),
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodyMedium,
               ),
@@ -795,25 +658,25 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> {
       );
     }
 
-    if (_isReelsMode && _navIndex == 0) {
-      return _buildReelsView(theme);
-    }
-
     return RefreshIndicator(
       onRefresh: () => _fetchFeed(refresh: true),
       child: ListView.builder(
         controller: _scrollController,
         padding: const EdgeInsets.symmetric(vertical: 6),
-        itemCount: _stories.length + (_hasMore ? 1 : 0),
+        itemCount: (_navIndex == 0 ? 1 : 0) + _stories.length + (_hasMore ? 1 : 0),
         itemBuilder: (context, index) {
-          if (index == _stories.length) {
+          if (_navIndex == 0 && index == 0) {
+            return _buildInContentFilterBar(theme, theme.brightness == Brightness.dark);
+          }
+          final cardIndex = _navIndex == 0 ? index - 1 : index;
+          if (cardIndex == _stories.length) {
             if (_hasError) {
               return Padding(
                 padding: const EdgeInsets.all(16.0),
                 child: Center(
                   child: ElevatedButton(
                     onPressed: () => _fetchFeed(refresh: false),
-                    child: const Text('Retry Loading More'),
+                    child: Text(AppStrings.tr('refresh', lang: _selectedLanguage)),
                   ),
                 ),
               );
@@ -824,52 +687,16 @@ class _NewsFeedScreenState extends State<NewsFeedScreen> {
             );
           }
 
-          final card = _stories[index];
+          final card = _stories[cardIndex];
           return NewsCard(
             card: card,
             isBookmarked: _bookmarkedIds.contains(card.id),
             onToggleBookmark: () => _toggleBookmark(card),
             showOriginal: _showOriginal,
             activeLanguageCode: _selectedLanguage,
-            storyIndex: index + 1,
+            storyIndex: cardIndex + 1,
             storyTotal: _stories.length,
             onTap: () => _openStoryDetail(card),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildReelsView(ThemeData theme) {
-    return RefreshIndicator(
-      onRefresh: () => _fetchFeed(refresh: true),
-      child: PageView.builder(
-        controller: _pageController,
-        scrollDirection: Axis.vertical,
-        physics: const AlwaysScrollableScrollPhysics(),
-        itemCount: _stories.length,
-        onPageChanged: (index) {
-          if (index >= 0 && index < _stories.length) {
-            _translateSingleCardIfNeeded(_stories[index]);
-          }
-          if (index >= _stories.length - 2 && _hasMore && !_isFetchingMore) {
-            _fetchFeed(refresh: false);
-          }
-        },
-        itemBuilder: (context, index) {
-          final card = _stories[index];
-          return SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            child: NewsCard(
-              card: card,
-              isBookmarked: _bookmarkedIds.contains(card.id),
-              onToggleBookmark: () => _toggleBookmark(card),
-              showOriginal: _showOriginal,
-              activeLanguageCode: _selectedLanguage,
-              storyIndex: index + 1,
-              storyTotal: _stories.length,
-              onTap: () => _openStoryDetail(card),
-            ),
           );
         },
       ),

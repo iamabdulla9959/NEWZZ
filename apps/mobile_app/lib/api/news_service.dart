@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import '../core/l10n/locale_controller.dart';
 import '../core/network/api_client.dart';
 import '../models/feed.dart';
 import '../models/user_preferences.dart';
@@ -19,17 +20,22 @@ class NewsService {
     String? state,
     String? deviceId,
     String? lang,
+    String? script,
     String? q,
     int offset = 0,
     int limit = 20,
     bool refresh = false,
   }) async {
+    final activeScript = (script != null && script.isNotEmpty)
+        ? script
+        : appLocaleNotifier.value.scriptCode;
     final response = await _dio.get('/feed', queryParameters: {
       if (category != null && category.isNotEmpty) 'category': category,
       if (district != null && district.isNotEmpty) 'district': district,
       if (state != null && state.isNotEmpty) 'state': state,
       if (deviceId != null && deviceId.isNotEmpty) 'device_id': deviceId,
       if (lang != null && lang.isNotEmpty) 'lang': lang,
+      if (activeScript.isNotEmpty) 'script': activeScript,
       if (q != null && q.isNotEmpty) 'q': q,
       'offset': offset,
       'limit': limit,
@@ -105,14 +111,19 @@ class NewsService {
   Future<List<Map<String, dynamic>>> translateBatch(
     List<String> cardIds, {
     required String targetLang,
+    String? targetScript,
     bool includeContent = false,
   }) async {
     if (cardIds.isEmpty || targetLang == 'en') return const [];
+    final activeScript = (targetScript != null && targetScript.isNotEmpty)
+        ? targetScript
+        : appLocaleNotifier.value.scriptCode;
     final response = await _dio.post(
       '/translate/batch',
       data: {
         'card_ids': cardIds,
         'target_lang': targetLang,
+        if (activeScript.isNotEmpty) 'target_script': activeScript,
         'include_content': includeContent,
       },
     );

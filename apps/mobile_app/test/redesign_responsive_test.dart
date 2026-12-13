@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_app/api/news_service.dart';
+import 'package:mobile_app/core/l10n/app_strings.dart';
 import 'package:mobile_app/core/theme/app_theme.dart';
 import 'package:mobile_app/models/card.dart';
 import 'package:mobile_app/models/card_source.dart';
@@ -23,6 +24,7 @@ class _RedesignFakeNewsService extends NewsService {
     String? state,
     String? deviceId,
     String? lang,
+    String? script,
     String? q,
     int offset = 0,
     int limit = 20,
@@ -146,18 +148,18 @@ void main() {
 
         expect(tester.takeException(), isNull);
         expect(find.text('Official Source: National Oceanic and Atmospheric Administration (NOAA)'), findsOneWidget);
-        expect(find.text('Read Full Story'), findsWidgets);
-        expect(find.text('Home'), findsOneWidget);
-        expect(find.text('Saved'), findsOneWidget);
-        expect(find.text('Search'), findsOneWidget);
-        expect(find.text('Settings'), findsOneWidget);
+        expect(find.text(AppStrings.tr('read_full_story', lang: 'hi')), findsWidgets);
+        expect(find.text(AppStrings.tr('home', lang: 'hi')), findsOneWidget);
+        expect(find.text(AppStrings.tr('saved', lang: 'hi')), findsOneWidget);
+        expect(find.text(AppStrings.tr('search', lang: 'hi')), findsOneWidget);
+        expect(find.text(AppStrings.tr('settings', lang: 'hi')), findsOneWidget);
         await tester.scrollUntilVisible(
           find.text('Corroborated by 2+ Sources'),
           250,
           scrollable: find.descendant(
             of: find.byType(RefreshIndicator),
             matching: find.byType(Scrollable),
-          ),
+          ).first,
         );
         expect(tester.takeException(), isNull);
         expect(find.text('Corroborated by 2+ Sources'), findsOneWidget);
@@ -191,9 +193,9 @@ void main() {
     expect(find.text('Summary'), findsOneWidget);
     expect(find.text('Key Details'), findsOneWidget);
     expect(find.text('Why It Matters'), findsOneWidget);
-    expect(find.text('Report Issue'), findsOneWidget);
+    expect(find.text(AppStrings.tr('report_issue', lang: 'hi')), findsOneWidget);
     expect(find.text('Open Original Article'), findsOneWidget);
-    expect(find.text('Sources & Citations'), findsOneWidget);
+    expect(find.text(AppStrings.tr('sources_citations', lang: 'hi')), findsOneWidget);
     expect(find.textContaining('What happened?'), findsNothing);
     expect(find.textContaining('Translation unavailable. You are reading the original English content.'), findsOneWidget);
   });

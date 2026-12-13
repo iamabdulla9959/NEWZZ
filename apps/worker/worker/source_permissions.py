@@ -164,7 +164,7 @@ def _verbatim_corroborated_record(
         store_ai_summary=False,
         ai_processing=False,
         summarise=False,
-        translate=False,
+        translate=True,
         embeddings=True,
         preserve_verbatim_rss=True,
         count_for_corroboration=True,
@@ -897,13 +897,15 @@ def is_action_permitted(
     enforce_strict = is_strict_permissions_enabled() if strict is None else bool(strict)
     enforce_verbatim = should_enforce_verbatim(rec, strict=enforce_strict)
 
-    # Verbatim RSS contract NEVER permits article scraping, AI summarization, translation, or third-party images.
+    # Verbatim RSS contract NEVER permits article scraping, AI summarization, or third-party images;
+    # translation of headline+summary is gated explicitly by rec.translate (blocked for TechCrunch/restricted feeds).
+    if enforce_verbatim and (action == "translate" and not rec.translate):
+        return False
     if enforce_verbatim and action in {
         "store_article_body",
         "store_ai_summary",
         "ai_processing",
         "summarise",
-        "translate",
         "images",
     }:
         return False

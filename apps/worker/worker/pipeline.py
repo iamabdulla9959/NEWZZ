@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime, timezone
 import time
 
@@ -273,9 +274,17 @@ def process_eligible_clusters(
                     )
                     card.verification_type = "cross_verified"
                     card.verified_status = "published"
+                    # Avoid exposing mechanical corroboration counts as "Why It Matters" editorial significance
+                    if re.match(r"^(?:corroborated\s+across\s+\d+|published\s+directly\s+by)", (card.priority_reason or "").strip(), re.IGNORECASE):
+                        card.priority_reason = None
                     if card.newzz_published_at is None:
                         card.newzz_published_at = datetime.now(timezone.utc)
                     db.commit()
+                    try:
+                        from app.routers.feed import invalidate_feed_cache
+                        invalidate_feed_cache()
+                    except Exception:
+                        pass
                     produced.append(card.id)
                     print(f"[Pipeline] -> Corroborated verbatim RSS published ({len(ind_groups)} sources): '{card.headline}'", flush=True)
                     continue
@@ -460,6 +469,11 @@ def process_eligible_clusters(
             card.verified_status = "published"
             if card.newzz_published_at is None:
                 card.newzz_published_at = datetime.now(timezone.utc)
+            try:
+                from app.routers.feed import invalidate_feed_cache
+                invalidate_feed_cache()
+            except Exception:
+                pass
             print(f"[Pipeline] -> Card published (score={card.final_feed_score or obj_score}): '{card.headline}'", flush=True)
         if expected_lease_holder is not None and expected_lease_generation is not None:
             from worker.coordination import validate_lease_fencing, StaleLeaseError

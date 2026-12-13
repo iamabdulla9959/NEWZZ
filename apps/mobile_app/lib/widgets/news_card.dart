@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../core/l10n/app_strings.dart';
 import '../core/utils/text_sanitizer.dart';
 import '../models/card.dart';
 import 'editorial_components.dart';
@@ -75,7 +76,7 @@ class NewsCard extends StatelessWidget {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         CategoryPill(
-                          label: card.category,
+                          label: AppStrings.categoryLabel(card.category, lang: activeLanguageCode),
                           greenTint: card.category.toLowerCase() == 'national' ||
                               card.category.toLowerCase() == 'india',
                         ),
@@ -261,7 +262,7 @@ class NewsCard extends StatelessWidget {
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          'Original language shown — Translation unavailable',
+                          AppStrings.tr('translation_unavailable', lang: effectiveLang),
                           style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w600,
@@ -368,22 +369,22 @@ class NewsCard extends StatelessWidget {
                       ),
                     ),
                     onPressed: onTap,
-                    child: const Row(
+                    child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Flexible(
                           child: Text(
-                            'Read Full Story',
+                            AppStrings.tr('read_full_story', lang: activeLanguageCode),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
+                            style: const TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
                         ),
-                        SizedBox(width: 6),
-                        Icon(Icons.arrow_forward, size: 16),
+                        const SizedBox(width: 6),
+                        const Icon(Icons.arrow_forward, size: 16),
                       ],
                     ),
                   ),

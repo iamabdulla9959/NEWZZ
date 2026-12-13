@@ -4,9 +4,21 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 import sqlalchemy as sa
 from sqlalchemy.orm import Session, selectinload
+
+_FEED_CACHE_VERSION: int = 1
+
+
+def get_feed_cache_version() -> int:
+    return _FEED_CACHE_VERSION
+
+
+def invalidate_feed_cache() -> int:
+    global _FEED_CACHE_VERSION
+    _FEED_CACHE_VERSION += 1
+    return _FEED_CACHE_VERSION
 
 # Ensure repo root is available
 _repo_root = Path(__file__).resolve().parents[4]
@@ -18,7 +30,8 @@ if str(_worker_root) not in sys.path:
 
 from app.db import get_db
 from app.models import Card, CardTranslation, EditorialHistory, ReviewQueueItem, UserPreferences, new_id
-from app.translation import LANGUAGE_BY_CODE, RTL_LANGUAGES
+from app.translation import LANGUAGE_BY_CODE, RTL_LANGUAGES, resolve_language_and_script
+from app.translation_service import _content_hash
 from app.schemas import (
     CardOut,
     CardReportIn,
@@ -58,6 +71,7 @@ def get_editorial_history(card_id: str, db: Session = Depends(get_db)) -> dict:
 
 @router.get("/feed", response_model=FeedOut)
 def get_feed(
+    response: Response,
     db: Session = Depends(get_db),
     categories: str | None = Query(default=None),
     category: str | None = Query(default=None),
@@ -368,7 +382,9 @@ def get_feed(
     rows = unique_rows[offset : offset + limit]
     empty_reason = "no_eligible_stories" if not rows and total == 0 else None
 
-    target_lang = (lang or "").strip().lower()
+    target_lang_base, resolved_script, effective_rtl, _ = resolve_language_and_script(lang or "en")
+    target_lang = target_lang_base if (lang and lang.strip()) else ""
+    cache_lang_key = f"{target_lang}-{resolved_script}" if (target_lang and resolved_script) else target_lang
     cached_translations: dict[str, CardTranslation] = {}
     if target_lang and target_lang != "en" and target_lang in LANGUAGE_BY_CODE and rows:
         row_ids = [c.id for c in rows]
@@ -376,15 +392,33 @@ def get_feed(
             db.query(CardTranslation)
             .filter(
                 CardTranslation.card_id.in_(row_ids),
-                CardTranslation.target_language == target_lang,
+                CardTranslation.target_language == cache_lang_key,
                 CardTranslation.validation_passed.is_(True),
             )
             .all()
         )
-        cached_translations = {tx.card_id: tx for tx in tx_rows}
+        by_card_id = {c.id: c for c in rows}
+        for tx in tx_rows:
+            card_obj = by_card_id.get(tx.card_id)
+            if card_obj is None:
+                continue
+            expected_hash = _content_hash(card_obj.headline, card_obj.summary)
+            if tx.source_hash == expected_hash:
+                cached_translations[tx.card_id] = tx
+
+    response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    response.headers["X-Feed-Version"] = str(get_feed_cache_version())
 
     return FeedOut(
-        items=[_to_out(c, target_lang=target_lang or None, cached_tx=cached_translations.get(c.id)) for c in rows],
+        items=[
+            _to_out(
+                c,
+                target_lang=target_lang or None,
+                cached_tx=cached_translations.get(c.id),
+                target_rtl=effective_rtl,
+            )
+            for c in rows
+        ],
         offset=offset,
         limit=limit,
         total=total,
@@ -544,11 +578,25 @@ def _ensure_unsplash_utm(url: str | None) -> str | None:
     return f"{cleaned}{sep}utm_source=newzz&utm_medium=referral"
 
 
+def _clean_priority_reason(reason: str | None) -> str:
+    text = (reason or "").strip()
+    if not text:
+        return ""
+    if re.match(
+        r"^(?:corroborated\s+across\s+\d+|supported\s+by\s+\d+|published\s+directly\s+by)",
+        text,
+        re.IGNORECASE,
+    ):
+        return ""
+    return text
+
+
 def _to_out(
     card: Card,
     *,
     target_lang: str | None = None,
     cached_tx: CardTranslation | None = None,
+    target_rtl: bool | None = None,
 ) -> CardOut:
     sources_out = [_classify_card_source(s) for s in (card.sources or [])]
     verification = _verification_metadata(card.sources or [], scope=card.category or "")
@@ -574,7 +622,7 @@ def _to_out(
             tx_summary = cached_tx.translated_summary
             tx_why = cached_tx.translated_why
             tx_provider = cached_tx.provider
-            is_rtl = target_lang in RTL_LANGUAGES
+            is_rtl = target_rtl if target_rtl is not None else (target_lang in RTL_LANGUAGES)
         else:
             tx_status = "unavailable"
 
@@ -635,7 +683,7 @@ def _to_out(
         verification_score=getattr(card, "verification_score", 0.0) or 0.0,
         personal_relevance_score=getattr(card, "personal_relevance_score", 0.0) or 0.0,
         final_feed_score=getattr(card, "final_feed_score", 0.0) or 0.0,
-        priority_reason=getattr(card, "priority_reason", "") or "",
+        priority_reason=_clean_priority_reason(getattr(card, "priority_reason", "") or ""),
         impact_evidence=evidence,
         image_url=img_url,
         image_author=img_author,

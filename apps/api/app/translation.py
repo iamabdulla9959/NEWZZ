@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import re
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,49 @@ SUPPORTED_LANGUAGES: tuple[LanguageSpec, ...] = (
 
 LANGUAGE_BY_CODE: dict[str, LanguageSpec] = {lang.code: lang for lang in SUPPORTED_LANGUAGES}
 RTL_LANGUAGES: frozenset[str] = frozenset(lang.code for lang in SUPPORTED_LANGUAGES if lang.rtl)
+
+# Explicit locale + script variants for multi-script languages (Kashmiri, Sindhi, Manipuri) and Santali
+SCRIPT_VARIANTS: dict[str, tuple[dict[str, Any], ...]] = {
+    "ks": (
+        {"script_code": "Arab", "locale_tag": "ks-Arab", "name": "Perso-Arabic", "rtl": True, "unicode_ranges": ((0x0600, 0x06FF), (0x0750, 0x077F))},
+        {"script_code": "Deva", "locale_tag": "ks-Deva", "name": "Devanagari", "rtl": False, "unicode_ranges": ((0x0900, 0x097F),)},
+    ),
+    "sd": (
+        {"script_code": "Arab", "locale_tag": "sd-Arab", "name": "Perso-Arabic", "rtl": True, "unicode_ranges": ((0x0600, 0x06FF), (0x0750, 0x077F))},
+        {"script_code": "Deva", "locale_tag": "sd-Deva", "name": "Devanagari", "rtl": False, "unicode_ranges": ((0x0900, 0x097F),)},
+    ),
+    "mni": (
+        {"script_code": "Mtei", "locale_tag": "mni-Mtei", "name": "Meetei Mayek", "rtl": False, "unicode_ranges": ((0xABC0, 0xABFF), (0xAAE0, 0xAAFF))},
+        {"script_code": "Beng", "locale_tag": "mni-Beng", "name": "Bengali", "rtl": False, "unicode_ranges": ((0x0980, 0x09FF),)},
+    ),
+    "sat": (
+        {"script_code": "Olck", "locale_tag": "sat-Olck", "name": "Ol Chiki", "rtl": False, "unicode_ranges": ((0x1C50, 0x1C7F),)},
+    ),
+}
+
+
+def resolve_language_and_script(lang_input: str, script_input: str | None = None) -> tuple[str, str | None, bool, tuple[tuple[int, int], ...]]:
+    """Parses base language code and optional script variant (e.g. 'ks-Deva', 'sd-Arab', 'mni-Mtei')."""
+    raw = (lang_input or "en").strip()
+    parts = re.split(r"[-_]", raw)
+    base = parts[0].lower()
+    explicit_script = (script_input or (parts[1] if len(parts) > 1 else "")).strip().capitalize() or None
+    spec = LANGUAGE_BY_CODE.get(base)
+    if spec is None:
+        return base, explicit_script, False, ()
+    variants = SCRIPT_VARIANTS.get(base)
+    if variants:
+        if explicit_script:
+            for v in variants:
+                if v["script_code"].lower() == explicit_script.lower():
+                    return base, v["script_code"], bool(v["rtl"]), tuple(v["unicode_ranges"])
+        # Default to primary variant when no explicit script override supplied
+        first = variants[0]
+        if base == "ks" and not explicit_script:
+            # Kashmiri accepts both Arab and Deva unless explicitly requested
+            return base, None, spec.rtl, spec.unicode_ranges
+        return base, first["script_code"] if explicit_script else None, bool(first["rtl"]) if base == "sd" else spec.rtl, spec.unicode_ranges
+    return base, explicit_script, spec.rtl, spec.unicode_ranges
 
 # Unicode digit blocks mapped to ASCII 0-9 for cross-script numeric integrity checks
 _DIGIT_TRANSLATION: dict[int, str] = {}
