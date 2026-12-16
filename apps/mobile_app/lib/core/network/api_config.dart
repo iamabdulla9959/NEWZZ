@@ -3,6 +3,6 @@ class ApiConfig {
   /// Defaults to the Railway production deployment endpoint.
   static const String baseUrl = String.fromEnvironment(
     'NEWZZ_API_BASE_URL',
-    defaultValue: 'https://newzz-api-production.up.railway.app',
+    defaultValue: 'https://newzz-api-production-5e6d9396.up.railway.app',
   );
 }

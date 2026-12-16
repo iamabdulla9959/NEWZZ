@@ -18,8 +18,7 @@ COPY apps/api/app apps/api/app
 COPY apps/api/alembic apps/api/alembic
 COPY apps/api/alembic.ini apps/api/alembic.ini
 COPY apps/api/scripts/seed_sources.py apps/api/scripts/seed_sources.py
-COPY apps/worker/worker/__init__.py apps/worker/worker/__init__.py
-COPY apps/worker/worker/source_permissions.py apps/worker/worker/source_permissions.py
+COPY apps/worker/worker apps/worker/worker
 COPY packages/ packages/
 COPY start.sh start.sh
 RUN sed -i 's/\r$//' start.sh && chmod +x start.sh
@@ -29,4 +28,4 @@ ENV PORT=8000 \
 
 EXPOSE 8000
 
-CMD ["sh", "start.sh"]
+CMD ["bash", "start.sh"]

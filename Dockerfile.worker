@@ -25,4 +25,4 @@ RUN sed -i 's/\r$//' worker_start.sh && chmod +x worker_start.sh
 
 ENV APP_ENV=production
 
-CMD ["sh", "worker_start.sh"]
+CMD ["bash", "worker_start.sh"]
