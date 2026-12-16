@@ -77,7 +77,7 @@ class LLMProvider:
         default_headers = {}
         if name == "openrouter":
             default_headers = {"HTTP-Referer": "https://github.com/news-reels", "X-Title": "News Reels"}
-        self._client = client or (OpenAI(api_key=api_key, base_url=base_url, default_headers=default_headers, timeout=30.0) if api_key else None)
+        self._client = client or (OpenAI(api_key=api_key, base_url=base_url, default_headers=default_headers, timeout=15.0) if api_key else None)
 
     def complete_text(self, system: str, user: str) -> str:
         if not self._client:
@@ -103,6 +103,9 @@ class LLMProvider:
         return response.data[0].embedding
 
 
+_PROVIDER_COOLDOWN_UNTIL: dict[str, float] = {}
+
+
 class MultiProviderClient:
     """Multi-provider LLM client with automatic fallback:
     Groq -> Gemini -> OpenRouter -> Optional Local Ollama.
@@ -111,6 +114,7 @@ class MultiProviderClient:
 
     def __init__(self, providers: list[LLMProvider] | None = None) -> None:
         self.last_served_provider: str | None = None
+        self._instance_cooldown_until: dict[str, float] = {}
 
         if providers is not None:
             self.providers = providers
@@ -129,7 +133,7 @@ class MultiProviderClient:
                         name="groq",
                         api_key=groq_key,
                         base_url=os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1"),
-                        model=os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
+                        model=os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
                     )
                 )
             if gemini_key:
@@ -138,7 +142,7 @@ class MultiProviderClient:
                         name="gemini",
                         api_key=gemini_key,
                         base_url=os.getenv("GEMINI_BASE_URL", os.getenv("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/")),
-                        model=os.getenv("GEMINI_MODEL", os.getenv("LLM_MODEL", "gemini-3.6-flash")),
+                        model=os.getenv("GEMINI_MODEL", os.getenv("LLM_MODEL", "gemini-3-flash-preview")),
                     )
                 )
             if openrouter_key:
@@ -177,9 +181,33 @@ class MultiProviderClient:
                 pass
         return default
 
+    def _is_in_cooldown(self, provider_name: str) -> bool:
+        now = time.time()
+        if now < self._instance_cooldown_until.get(provider_name, 0.0):
+            return True
+        if not os.getenv("PYTEST_CURRENT_TEST") and now < _PROVIDER_COOLDOWN_UNTIL.get(provider_name, 0.0):
+            return True
+        return False
+
+    def _set_cooldown(self, provider_name: str, exc: Exception) -> None:
+        msg = str(exc).lower()
+        seconds = 0.0
+        if "requests per day" in msg or "rpd" in msg:
+            seconds = 600.0
+        elif "404" in msg or "does not exist" in msg:
+            seconds = 600.0
+        elif "timed out" in msg or "timeout" in msg:
+            seconds = 120.0
+        if seconds > 0:
+            until = time.time() + seconds
+            self._instance_cooldown_until[provider_name] = until
+            if not os.getenv("PYTEST_CURRENT_TEST"):
+                _PROVIDER_COOLDOWN_UNTIL[provider_name] = until
+
     def complete_text(self, system: str, user: str) -> str:
         errors: list[str] = []
-        for provider in self.providers:
+        active_providers = [p for p in self.providers if not self._is_in_cooldown(p.name)] or list(self.providers)
+        for provider in active_providers:
             for attempt in range(2):
                 try:
                     result = provider.complete_text(system, user)
@@ -188,11 +216,13 @@ class MultiProviderClient:
                     return result
                 except Exception as exc:
                     err_msg = str(exc).lower()
-                    if ("429" in err_msg or "quota" in err_msg or "rate" in err_msg or "resource_exhausted" in err_msg) and attempt == 0:
+                    is_daily_exhausted = "requests per day" in err_msg or "rpd" in err_msg
+                    if not is_daily_exhausted and ("429" in err_msg or "quota" in err_msg or "rate" in err_msg or "resource_exhausted" in err_msg) and attempt == 0:
                         delay = self._extract_retry_delay(str(exc), default=2.0)
                         logger.warning("Provider %s rate-limited (429), retrying in %.1fs...", provider.name, delay)
                         time.sleep(delay)
                         continue
+                    self._set_cooldown(provider.name, exc)
                     errors.append(f"{provider.name}: {exc}")
                     logger.warning("Provider %s failed, falling back: %s", provider.name, exc)
                     break
@@ -200,7 +230,8 @@ class MultiProviderClient:
 
     def complete_json(self, system: str, user: str) -> dict[str, Any]:
         errors: list[str] = []
-        for provider in self.providers:
+        active_providers = [p for p in self.providers if not self._is_in_cooldown(p.name)] or list(self.providers)
+        for provider in active_providers:
             for attempt in range(2):
                 try:
                     raw = provider.complete_text(system, user)
@@ -210,11 +241,13 @@ class MultiProviderClient:
                     return parsed
                 except Exception as exc:
                     err_msg = str(exc).lower()
-                    if ("429" in err_msg or "quota" in err_msg or "rate" in err_msg or "resource_exhausted" in err_msg) and attempt == 0:
+                    is_daily_exhausted = "requests per day" in err_msg or "rpd" in err_msg
+                    if not is_daily_exhausted and ("429" in err_msg or "quota" in err_msg or "rate" in err_msg or "resource_exhausted" in err_msg) and attempt == 0:
                         delay = self._extract_retry_delay(str(exc), default=2.0)
                         logger.warning("Provider %s rate-limited (429), retrying in %.1fs...", provider.name, delay)
                         time.sleep(delay)
                         continue
+                    self._set_cooldown(provider.name, exc)
                     errors.append(f"{provider.name}: {exc}")
                     logger.warning("Provider %s failed, falling back: %s", provider.name, exc)
                     break

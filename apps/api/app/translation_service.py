@@ -112,8 +112,8 @@ def get_provider_diagnostics() -> dict[str, Any]:
                 "gemini_configured": gemini_configured,
                 "groq_configured": groq_configured,
                 "openrouter_configured": openrouter_configured,
-                "gemini_model": os.getenv("LLM_MODEL", "gemini-3.6-flash"),
-                "groq_model": os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
+                "gemini_model": os.getenv("GEMINI_MODEL", os.getenv("LLM_MODEL", "gemini-3-flash-preview")),
+                "groq_model": os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
             },
         },
     }
@@ -203,7 +203,7 @@ class LLMBackendTranslator:
                     base_url=os.getenv("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/"),
                     timeout=18.0,
                 ),
-                os.getenv("GEMINI_MODEL", os.getenv("LLM_MODEL", "gemini-3.6-flash")),
+                os.getenv("GEMINI_MODEL", os.getenv("LLM_MODEL", "gemini-3-flash-preview")),
             ))
         if groq_key and target_lang in _GROQ_VERIFIED_FALLBACK_LANGS:
             clients.append((
@@ -213,7 +213,7 @@ class LLMBackendTranslator:
                     base_url=os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1"),
                     timeout=15.0,
                 ),
-                os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b"),
+                os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
             ))
         if openrouter_key:
             clients.append((
@@ -298,9 +298,11 @@ class LLMBackendTranslator:
                 return result, f"{provider_name}:{model}"
             except Exception as exc:
                 last_err = exc
-                if provider_name == "gemini" and ("429" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc)):
+                if provider_name == "gemini" and (
+                    "429" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc) or "404" in str(exc) or "timed out" in str(exc).lower()
+                ):
                     global _GEMINI_COOLDOWN_UNTIL
-                    _GEMINI_COOLDOWN_UNTIL = time.time() + 15.0
+                    _GEMINI_COOLDOWN_UNTIL = time.time() + 60.0
                 logger.warning("Translation provider %s failed for lang=%s: %s", provider_name, target_lang, exc)
                 continue
         raise RuntimeError(f"All translation providers failed for '{target_lang}': {last_err}") from last_err
