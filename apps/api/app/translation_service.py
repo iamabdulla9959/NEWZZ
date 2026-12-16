@@ -112,7 +112,7 @@ def get_provider_diagnostics() -> dict[str, Any]:
                 "gemini_configured": gemini_configured,
                 "groq_configured": groq_configured,
                 "openrouter_configured": openrouter_configured,
-                "gemini_model": os.getenv("GEMINI_MODEL", os.getenv("LLM_MODEL", "gemini-3-flash-preview")),
+                "gemini_model": os.getenv("GEMINI_MODEL", os.getenv("LLM_MODEL", "gemini-3.1-flash-lite-preview")),
                 "groq_model": os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
             },
         },
@@ -203,7 +203,7 @@ class LLMBackendTranslator:
                     base_url=os.getenv("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/"),
                     timeout=18.0,
                 ),
-                os.getenv("GEMINI_MODEL", os.getenv("LLM_MODEL", "gemini-3-flash-preview")),
+                os.getenv("GEMINI_MODEL", os.getenv("LLM_MODEL", "gemini-3.1-flash-lite-preview")),
             ))
         if groq_key and target_lang in _GROQ_VERIFIED_FALLBACK_LANGS:
             clients.append((
@@ -211,7 +211,7 @@ class LLMBackendTranslator:
                 OpenAI(
                     api_key=groq_key,
                     base_url=os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1"),
-                    timeout=15.0,
+                    timeout=12.0,
                 ),
                 os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
             ))
@@ -222,7 +222,7 @@ class LLMBackendTranslator:
                     api_key=openrouter_key,
                     base_url=os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
                     default_headers={"HTTP-Referer": "https://github.com/news-reels", "X-Title": "NEWZZ"},
-                    timeout=15.0,
+                    timeout=10.0,
                 ),
                 os.getenv("OPENROUTER_MODEL", "nvidia/nemotron-3.5-lightning:free"),
             ))
@@ -267,7 +267,7 @@ class LLMBackendTranslator:
         last_err: Exception | None = None
         for provider_name, client, model in clients:
             try:
-                effective_max_tokens = (500 if "content" not in non_empty else 620) if provider_name == "groq" else 3000
+                effective_max_tokens = 2048 if provider_name == "groq" else 4096
                 effective_payload = non_empty
                 if provider_name == "groq" and "content" in non_empty and len(non_empty["content"]) > 900:
                     effective_payload = {**non_empty, "content": non_empty["content"][:900]}
@@ -280,8 +280,6 @@ class LLMBackendTranslator:
                     "temperature": 0,
                     "max_tokens": effective_max_tokens,
                 }
-                if provider_name in ("gemini", "groq"):
-                    kwargs["response_format"] = {"type": "json_object"}
                 resp = client.chat.completions.create(**kwargs)
                 raw = (resp.choices[0].message.content or "").strip()
                 raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.IGNORECASE | re.DOTALL).strip()
