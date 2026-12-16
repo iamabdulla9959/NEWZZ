@@ -1,12 +1,11 @@
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 import math
 import re
 from typing import Any
 
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
@@ -56,18 +55,36 @@ def keyword_overlap_count(title_a: str, title_b: str) -> int:
 
 
 def cosine_sim(a: str, b: str) -> float:
-    docs = [normalize(a), normalize(b)]
-    if not docs[0] or not docs[1]:
+    """Pure-Python L2-normalized TF-IDF cosine similarity (smooth IDF matching scikit-learn)."""
+    toks_a = re.findall(r"(?u)\b\w\w+\b", normalize(a))
+    toks_b = re.findall(r"(?u)\b\w\w+\b", normalize(b))
+    if not toks_a or not toks_b:
         return 0.0
-    vectorizer = TfidfVectorizer()
-    try:
-        matrix = vectorizer.fit_transform(docs)
-    except ValueError:
+    tf_a = Counter(toks_a)
+    tf_b = Counter(toks_b)
+    vocab = set(tf_a) | set(tf_b)
+    if not vocab:
         return 0.0
-    score = float(cosine_similarity(matrix[0], matrix[1])[0][0])
-    if math.isnan(score):
+    # smooth_idf=True with N=2: idf = ln((1+2)/(1+df)) + 1.0
+    idf_shared = 1.0
+    idf_unique = math.log(3.0 / 2.0) + 1.0
+    dot = 0.0
+    norm_a = 0.0
+    norm_b = 0.0
+    for term in vocab:
+        va = float(tf_a.get(term, 0))
+        vb = float(tf_b.get(term, 0))
+        idf = idf_shared if (va > 0.0 and vb > 0.0) else idf_unique
+        wa = va * idf
+        wb = vb * idf
+        dot += wa * wb
+        norm_a += wa * wa
+        norm_b += wb * wb
+    denom = math.sqrt(norm_a) * math.sqrt(norm_b)
+    if denom <= 0.0:
         return 0.0
-    return score
+    score = dot / denom
+    return 0.0 if math.isnan(score) else float(score)
 
 
 _LOCATION_TOKENS = {

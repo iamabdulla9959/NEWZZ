@@ -320,9 +320,9 @@ def ingest_rss_source(
                             or soup.find("article")
                         )
                         if content_node:
-                            text = re.sub(r"\s+", " ", content_node.get_text(separator=" ", strip=True)).strip()[:10000]
+                            text = re.sub(r"\s+", " ", content_node.get_text(separator=" ", strip=True)).strip()[:2500]
                         elif soup.body:
-                            text = re.sub(r"\s+", " ", soup.body.get_text(separator=" ", strip=True)).strip()[:10000]
+                            text = re.sub(r"\s+", " ", soup.body.get_text(separator=" ", strip=True)).strip()[:2500]
                 except Exception as exc:
                     logger.debug("Could not fetch fallback article text for %s: %s", url, exc)
             # Strict publication date extraction: NEVER replace missing publication time with update time

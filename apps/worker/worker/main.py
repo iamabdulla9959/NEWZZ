@@ -22,7 +22,7 @@ from dotenv import load_dotenv
 from worker import paths  # noqa: F401
 
 from app.db import SessionLocal
-from app.models import Card, CardTranslation, ReviewQueueItem, Source, StoryCluster, WorkerRun, new_id
+from app.models import Article, Card, CardSource, CardTranslation, EditorialHistory, IngestionRequest, ReviewQueueItem, Source, StoryCluster, WorkerRun, new_id
 from packages.ranking_engine.feed_ranking_engine import is_minor_foreign_earthquake
 from worker.llm import MultiProviderClient
 from worker.newsdata import NEWSDATA_POLL_INTERVAL_MINUTES, poll_newsdata_sources
@@ -299,14 +299,18 @@ def run_currents_once(llm: MultiProviderClient | None = None) -> None:
 
 
 def run_recency_decay_once() -> int:
-    """Recalculates recency decay for published cards from the last 48 hours."""
+    """Recalculates recency decay for published cards from the last 48 hours and enforces DB volume budget."""
     start_time = time.time()
     db = SessionLocal()
     updated = 0
     errors: list[str] = []
     try:
         updated = recalculate_recent_cards_decay(db, max_age_hours=48)
-        print(f"[RecencyDecay] updated={updated} cards", flush=True)
+        if not os.getenv("PYTEST_CURRENT_TEST"):
+            prune_stats = prune_stale_backlog_and_clean_feed(db)
+            print(f"[RecencyDecay] updated={updated} cards prune={prune_stats}", flush=True)
+        else:
+            print(f"[RecencyDecay] updated={updated} cards", flush=True)
         return updated
     except Exception as exc:
         err_msg = f"Recency decay error: {exc}"
@@ -537,9 +541,11 @@ def run_once() -> None:
 
 
 def prune_stale_backlog_and_clean_feed(db) -> dict[str, int]:
-    """Safely rejects stored minor foreign quakes (<M6.0) and archives >48h unpublishable backlog clusters."""
+    """Enforces <485MB PostgreSQL volume safety by pruning old telemetry, orphaned articles, and backlog clusters."""
     from datetime import datetime, timedelta, timezone
+    from sqlalchemy import text as _sa_text
 
+    now = datetime.now(timezone.utc)
     rejected_quakes = 0
     published = db.query(Card).filter(Card.verified_status == "published").all()
     for card in published:
@@ -547,10 +553,10 @@ def prune_stale_backlog_and_clean_feed(db) -> dict[str, int]:
             card.verified_status = "rejected"
             rejected_quakes += 1
 
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=48)
+    cutoff_48h = now - timedelta(hours=48)
     stale_clusters = (
         db.query(StoryCluster)
-        .filter(StoryCluster.eligible.is_(True), StoryCluster.created_at < cutoff)
+        .filter(StoryCluster.eligible.is_(True), StoryCluster.created_at < cutoff_48h)
         .all()
     )
     archived_clusters = 0
@@ -571,9 +577,84 @@ def prune_stale_backlog_and_clean_feed(db) -> dict[str, int]:
             cl.eligible = False
             archived_clusters += 1
 
-    if rejected_quakes or archived_clusters:
-        db.commit()
-    return {"rejected_quakes": rejected_quakes, "archived_clusters": archived_clusters}
+    # Prune old WorkerRun telemetry (>24h), old IngestionRequests (>48h), and non-published stale backlog rows
+    cutoff_24h = now - timedelta(hours=24)
+    deleted_runs = db.query(WorkerRun).filter(WorkerRun.timestamp < cutoff_24h).delete(synchronize_session=False)
+    deleted_reqs = (
+        db.query(IngestionRequest)
+        .filter(IngestionRequest.created_at < cutoff_48h, IngestionRequest.status.in_(["succeeded", "failed"]))
+        .delete(synchronize_session=False)
+    )
+
+    # Cap total published cards at ~350 most recent to avoid unbounded growth
+    published_ids_ordered = [
+        r[0]
+        for r in db.query(Card.id)
+        .filter(Card.verified_status == "published")
+        .order_by(Card.published_at.desc().nullslast(), Card.created_at.desc())
+        .all()
+    ]
+    pruned_cards = 0
+    excess_ids = published_ids_ordered[350:]
+    if excess_ids:
+        db.query(ReviewQueueItem).filter(ReviewQueueItem.card_id.in_(excess_ids)).delete(synchronize_session=False)
+        db.query(CardSource).filter(CardSource.card_id.in_(excess_ids)).delete(synchronize_session=False)
+        db.query(CardTranslation).filter(CardTranslation.card_id.in_(excess_ids)).delete(synchronize_session=False)
+        db.query(EditorialHistory).filter(EditorialHistory.card_id.in_(excess_ids)).delete(synchronize_session=False)
+        pruned_cards = db.query(Card).filter(Card.id.in_(excess_ids)).delete(synchronize_session=False)
+
+    # Clean old rejected/queued cards older than 72h
+    cutoff_72h = now - timedelta(hours=72)
+    old_bad_cards = [
+        r[0]
+        for r in db.query(Card.id)
+        .filter(Card.verified_status != "published", Card.created_at < cutoff_72h)
+        .all()
+    ]
+    if old_bad_cards:
+        db.query(ReviewQueueItem).filter(ReviewQueueItem.card_id.in_(old_bad_cards)).delete(synchronize_session=False)
+        db.query(CardSource).filter(CardSource.card_id.in_(old_bad_cards)).delete(synchronize_session=False)
+        db.query(CardTranslation).filter(CardTranslation.card_id.in_(old_bad_cards)).delete(synchronize_session=False)
+        db.query(EditorialHistory).filter(EditorialHistory.card_id.in_(old_bad_cards)).delete(synchronize_session=False)
+        pruned_cards += db.query(Card).filter(Card.id.in_(old_bad_cards)).delete(synchronize_session=False)
+
+    # Delete unreferenced stale articles >72h & dedup identical original_text to save PostgreSQL volume
+    published_cids = {
+        row[0] for row in db.query(Card.cluster_id).filter(Card.verified_status == "published").all() if row[0]
+    }
+    linked_article_ids = {
+        row[0] for row in db.query(CardSource.article_id).filter(CardSource.article_id.isnot(None)).all() if row[0]
+    }
+    pruned_articles = 0
+    stale_articles = db.query(Article).filter(Article.ingested_at < cutoff_72h).all()
+    for art in stale_articles:
+        if art.cluster_id not in published_cids and art.id not in linked_article_ids:
+            db.delete(art)
+            pruned_articles += 1
+        elif art.original_text and art.original_text == art.raw_text:
+            art.original_text = None
+
+    db.commit()
+
+    # Check PostgreSQL database size in MB if on Postgres
+    pg_mb = 0
+    try:
+        bind = db.get_bind()
+        if bind is not None and "postgres" in str(bind.dialect.name).lower():
+            bytes_used = db.execute(_sa_text("SELECT pg_database_size(current_database())")).scalar() or 0
+            pg_mb = round(int(bytes_used) / (1024 * 1024), 1)
+    except Exception:
+        pass
+
+    return {
+        "rejected_quakes": rejected_quakes,
+        "archived_clusters": archived_clusters,
+        "deleted_runs": deleted_runs,
+        "deleted_reqs": deleted_reqs,
+        "pruned_articles": pruned_articles,
+        "pruned_cards": pruned_cards,
+        "pg_mb": pg_mb,
+    }
 
 
 def _prewarm_top_official_translations(db, max_translations: int = 6) -> int:

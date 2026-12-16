@@ -6,25 +6,23 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    bash \
-    && rm -rf /var/lib/apt/lists/*
-
 COPY apps/api/requirements.txt apps/api/requirements.txt
 COPY apps/worker/requirements.txt apps/worker/requirements.txt
-RUN pip install --no-cache-dir -r apps/api/requirements.txt && \
-    pip install --no-cache-dir -r apps/worker/requirements.txt
+RUN grep -vE '^pytest' apps/api/requirements.txt > /tmp/api-prod-req.txt && \
+    grep -vE '^-r ' apps/worker/requirements.txt > /tmp/worker-prod-req.txt && \
+    pip install --no-cache-dir -r /tmp/api-prod-req.txt -r /tmp/worker-prod-req.txt && \
+    rm -f /tmp/api-prod-req.txt /tmp/worker-prod-req.txt && \
+    find /usr/local/lib/python3.11 -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 
-COPY apps/api apps/api
-COPY apps/worker apps/worker
+COPY apps/api/app apps/api/app
+COPY apps/api/alembic apps/api/alembic
+COPY apps/api/alembic.ini apps/api/alembic.ini
+COPY apps/api/scripts/seed_sources.py apps/api/scripts/seed_sources.py
+COPY apps/worker/worker apps/worker/worker
 COPY packages/ packages/
-COPY scripts/ scripts/
-COPY website_scraping/ website_scraping/
-COPY start.sh start.sh
 COPY worker_start.sh worker_start.sh
-RUN sed -i 's/\r$//' start.sh worker_start.sh && chmod +x start.sh worker_start.sh
+RUN sed -i 's/\r$//' worker_start.sh && chmod +x worker_start.sh
 
 ENV APP_ENV=production
 
-CMD ["bash", "worker_start.sh"]
+CMD ["sh", "worker_start.sh"]
