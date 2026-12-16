@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import signal
 import sys
 import time
 from pathlib import Path
@@ -751,6 +752,11 @@ def main() -> None:
     if os.getenv("RUN_ONCE") == "1":
         run_once()
         return
+
+    def _graceful_sigterm(*_args):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, _graceful_sigterm)
 
     from datetime import datetime, timedelta, timezone
     now = datetime.now(timezone.utc)

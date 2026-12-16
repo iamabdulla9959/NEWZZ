@@ -276,7 +276,7 @@ def process_eligible_clusters(
                     card.verified_status = "published"
                     # Avoid exposing mechanical corroboration counts as "Why It Matters" editorial significance
                     if re.match(r"^(?:corroborated\s+across\s+\d+|published\s+directly\s+by)", (card.priority_reason or "").strip(), re.IGNORECASE):
-                        card.priority_reason = None
+                        card.priority_reason = ""
                     if card.newzz_published_at is None:
                         card.newzz_published_at = datetime.now(timezone.utc)
                     db.commit()
@@ -336,7 +336,7 @@ def process_eligible_clusters(
             continue
 
         print(f"[Pipeline] [{idx+1}/{len(clusters)}] Summarizing: '{title_snip}' ({len(permitted_articles)} permitted/{len(articles)} total sources)...", flush=True)
-        time.sleep(3.2)
+        time.sleep(1.0)
         payload = [
             {
                 "name": a.source.name,
@@ -556,7 +556,7 @@ def _apply_dynamic_ranking(
         card.verification_score = ver_score
         card.personal_relevance_score = 25.0
         card.final_feed_score = scoring_out.final_feed_score
-        card.priority_reason = scoring_out.priority_reason
+        card.priority_reason = scoring_out.priority_reason or ""
         if merge_dims:
             merged_evidence = dict(card.impact_evidence) if isinstance(card.impact_evidence, dict) else {}
             merged_evidence.update(dims.model_dump())
