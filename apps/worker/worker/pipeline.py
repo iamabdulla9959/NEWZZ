@@ -47,7 +47,7 @@ from worker.verify import (
 def cluster_unassigned_articles(
     db: Session,
     threshold: float = DEFAULT_THRESHOLD,
-    log_filtered: bool = True,
+    log_filtered: bool = False,
 ) -> int:
     """Clusters unassigned articles using geographic sharding and title keyword pre-filtering."""
     unassigned = db.query(Article).filter(Article.cluster_id.is_(None)).all()

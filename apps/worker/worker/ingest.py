@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import logging
+import os
 import re
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
@@ -277,16 +278,21 @@ def ingest_rss_source(
 ) -> int:
     if not source.rss_url:
         return 0
-    http = client or httpx.Client(timeout=30.0, headers={"User-Agent": USER_AGENT}, follow_redirects=True)
+    http = client or httpx.Client(
+        timeout=httpx.Timeout(12.0, connect=5.0),
+        headers={"User-Agent": USER_AGENT},
+        follow_redirects=True,
+    )
     close = client is None
     created = 0
+    max_entries = max(1, int(os.getenv("MAX_RSS_ENTRIES_PER_SOURCE", "15")))
     try:
         if not is_action_permitted_for_rss(source, source.rss_url):
             return 0
         response = http.get(source.rss_url)
         response.raise_for_status()
         parsed = feedparser.parse(response.content)
-        for entry in parsed.entries:
+        for entry in parsed.entries[:max_entries]:
             raw_url = str(entry.get("link") or "").strip()
             url = normalize_article_url(raw_url)
             title = str(entry.get("title") or "").strip()
@@ -308,7 +314,7 @@ def ingest_rss_source(
 
             if not text and url and allow_body:
                 try:
-                    art_resp = http.get(url, timeout=10.0)
+                    art_resp = http.get(url, timeout=6.0)
                     if art_resp.status_code == 200:
                         from bs4 import BeautifulSoup
                         soup = BeautifulSoup(art_resp.content, "html.parser")
@@ -387,7 +393,7 @@ def ingest_rss_source(
                             url=url,
                             title=title[:1024],
                             raw_text=raw_for_clustering,
-                            original_text=original_text,
+                            original_text=original_text if orig_lang != "en" else None,
                             translated_text=translated_text,
                             original_language=orig_lang,
                             translation_confidence=conf,

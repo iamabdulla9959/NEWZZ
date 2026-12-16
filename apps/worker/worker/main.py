@@ -22,7 +22,7 @@ from dotenv import load_dotenv
 from worker import paths  # noqa: F401
 
 from app.db import SessionLocal
-from app.models import Article, Card, CardSource, CardTranslation, EditorialHistory, IngestionRequest, ReviewQueueItem, Source, StoryCluster, WorkerRun, new_id
+from app.models import Article, Card, CardSource, CardTranslation, EditorialHistory, FilteredOutAudit, IngestionRequest, ReviewQueueItem, Source, StoryCluster, WorkerRun, new_id
 from packages.ranking_engine.feed_ranking_engine import is_minor_foreign_earthquake
 from worker.llm import MultiProviderClient
 from worker.newsdata import NEWSDATA_POLL_INTERVAL_MINUTES, poll_newsdata_sources
@@ -126,10 +126,23 @@ def run_rss_once(
                     sources = []
 
         owns_client = http_client is None
-        client = http_client or httpx.Client(timeout=30.0, headers={"User-Agent": USER_AGENT}, follow_redirects=True)
+        client = http_client or httpx.Client(
+            timeout=httpx.Timeout(12.0, connect=5.0),
+            headers={"User-Agent": USER_AGENT},
+            follow_redirects=True,
+        )
+        print(f"[RSS] Polling {len(sources)} active RSS sources...", flush=True)
         try:
-            for src in sources:
+            for idx_src, src in enumerate(sources, start=1):
                 polled += 1
+                if current_gen is not None and idx_src % 8 == 0:
+                    renew_lease(
+                        db,
+                        lease_name="canonical_ingestion",
+                        holder_id=w_id,
+                        ttl_seconds=900,
+                        expected_generation=current_gen,
+                    )
                 try:
                     new_arts = ingest_rss_source(
                         db,
@@ -577,7 +590,7 @@ def prune_stale_backlog_and_clean_feed(db) -> dict[str, int]:
             cl.eligible = False
             archived_clusters += 1
 
-    # Prune old WorkerRun telemetry (>24h), old IngestionRequests (>48h), and non-published stale backlog rows
+    # Prune old WorkerRun telemetry (>24h), old IngestionRequests (>48h), FilteredOutAudit bloat, and non-published stale backlog rows
     cutoff_24h = now - timedelta(hours=24)
     deleted_runs = db.query(WorkerRun).filter(WorkerRun.timestamp < cutoff_24h).delete(synchronize_session=False)
     deleted_reqs = (
@@ -585,8 +598,22 @@ def prune_stale_backlog_and_clean_feed(db) -> dict[str, int]:
         .filter(IngestionRequest.created_at < cutoff_48h, IngestionRequest.status.in_(["succeeded", "failed"]))
         .delete(synchronize_session=False)
     )
+    deleted_filtered = db.query(FilteredOutAudit).filter(FilteredOutAudit.created_at < cutoff_24h).delete(synchronize_session=False)
+    excess_filtered_ids = [
+        r[0]
+        for r in db.query(FilteredOutAudit.id)
+        .order_by(FilteredOutAudit.created_at.desc())
+        .offset(200)
+        .all()
+    ]
+    if excess_filtered_ids:
+        deleted_filtered += (
+            db.query(FilteredOutAudit)
+            .filter(FilteredOutAudit.id.in_(excess_filtered_ids))
+            .delete(synchronize_session=False)
+        )
 
-    # Cap total published cards at ~350 most recent to avoid unbounded growth
+    # Cap total published cards at ~250 most recent to keep small PostgreSQL volumes well below 485MB
     published_ids_ordered = [
         r[0]
         for r in db.query(Card.id)
@@ -595,7 +622,7 @@ def prune_stale_backlog_and_clean_feed(db) -> dict[str, int]:
         .all()
     ]
     pruned_cards = 0
-    excess_ids = published_ids_ordered[350:]
+    excess_ids = published_ids_ordered[250:]
     if excess_ids:
         db.query(ReviewQueueItem).filter(ReviewQueueItem.card_id.in_(excess_ids)).delete(synchronize_session=False)
         db.query(CardSource).filter(CardSource.card_id.in_(excess_ids)).delete(synchronize_session=False)
@@ -603,12 +630,11 @@ def prune_stale_backlog_and_clean_feed(db) -> dict[str, int]:
         db.query(EditorialHistory).filter(EditorialHistory.card_id.in_(excess_ids)).delete(synchronize_session=False)
         pruned_cards = db.query(Card).filter(Card.id.in_(excess_ids)).delete(synchronize_session=False)
 
-    # Clean old rejected/queued cards older than 72h
-    cutoff_72h = now - timedelta(hours=72)
+    # Clean old rejected/queued cards older than 48h
     old_bad_cards = [
         r[0]
         for r in db.query(Card.id)
-        .filter(Card.verified_status != "published", Card.created_at < cutoff_72h)
+        .filter(Card.verified_status != "published", Card.created_at < cutoff_48h)
         .all()
     ]
     if old_bad_cards:
@@ -618,7 +644,7 @@ def prune_stale_backlog_and_clean_feed(db) -> dict[str, int]:
         db.query(EditorialHistory).filter(EditorialHistory.card_id.in_(old_bad_cards)).delete(synchronize_session=False)
         pruned_cards += db.query(Card).filter(Card.id.in_(old_bad_cards)).delete(synchronize_session=False)
 
-    # Delete unreferenced stale articles >72h & dedup identical original_text to save PostgreSQL volume
+    # Delete unreferenced stale articles >48h & dedup redundant original_text to save PostgreSQL volume
     published_cids = {
         row[0] for row in db.query(Card.cluster_id).filter(Card.verified_status == "published").all() if row[0]
     }
@@ -626,13 +652,18 @@ def prune_stale_backlog_and_clean_feed(db) -> dict[str, int]:
         row[0] for row in db.query(CardSource.article_id).filter(CardSource.article_id.isnot(None)).all() if row[0]
     }
     pruned_articles = 0
-    stale_articles = db.query(Article).filter(Article.ingested_at < cutoff_72h).all()
+    stale_articles = db.query(Article).filter(Article.ingested_at < cutoff_48h).all()
     for art in stale_articles:
         if art.cluster_id not in published_cids and art.id not in linked_article_ids:
             db.delete(art)
             pruned_articles += 1
-        elif art.original_text and art.original_text == art.raw_text:
+        elif art.original_text and (art.original_language == "en" or art.original_text == art.raw_text):
             art.original_text = None
+
+    db.query(Article).filter(
+        Article.original_language == "en",
+        Article.original_text.isnot(None),
+    ).update({Article.original_text: None}, synchronize_session=False)
 
     db.commit()
 
@@ -651,10 +682,31 @@ def prune_stale_backlog_and_clean_feed(db) -> dict[str, int]:
         "archived_clusters": archived_clusters,
         "deleted_runs": deleted_runs,
         "deleted_reqs": deleted_reqs,
+        "deleted_filtered": deleted_filtered,
         "pruned_articles": pruned_articles,
         "pruned_cards": pruned_cards,
         "pg_mb": pg_mb,
     }
+
+
+def _configure_small_volume_postgres() -> None:
+    """Caps PostgreSQL WAL growth cleanly on 500 MB Railway volumes."""
+    from sqlalchemy import text as _sa_text
+    from app.db import engine
+
+    try:
+        if "postgres" not in str(engine.dialect.name).lower():
+            return
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            conn.execute(_sa_text("ALTER SYSTEM SET max_wal_size = '48MB'"))
+            conn.execute(_sa_text("ALTER SYSTEM SET min_wal_size = '16MB'"))
+            conn.execute(_sa_text("ALTER SYSTEM SET checkpoint_timeout = '60s'"))
+            conn.execute(_sa_text("ALTER SYSTEM SET wal_compression = 'pglz'"))
+            conn.execute(_sa_text("SELECT pg_reload_conf()"))
+            conn.execute(_sa_text("CHECKPOINT"))
+        print("[StartupPG] Configured tight WAL limits (max_wal_size=48MB, checkpoint_timeout=60s)", flush=True)
+    except Exception as exc:
+        print(f"[StartupPG] Non-fatal WAL config notice: {exc}", flush=True)
 
 
 def _prewarm_top_official_translations(db, max_translations: int = 6) -> int:
@@ -704,6 +756,8 @@ def main() -> None:
     now = datetime.now(timezone.utc)
 
     # Recover any crashed/abandoned requests and clean stale backlog at startup
+    if not os.getenv("PYTEST_CURRENT_TEST"):
+        _configure_small_volume_postgres()
     startup_db = SessionLocal()
     try:
         recover_abandoned_requests(startup_db, max_age_seconds=300, max_retries=3)
